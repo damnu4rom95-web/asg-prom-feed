@@ -382,7 +382,8 @@ def main():
                 oid = off.get("id", "")
                 # Без фото такой товар на Пром не попадал, держать его в фиде незачем.
                 # Только то, что ASG перестал отдавать совсем (не отсечённое ценой/фото): ставим «нет в наличии».
-                if oid.startswith(PREFIX) and oid not in all_ids and off.find("picture") is not None:
+                if (oid.startswith(PREFIX) and oid not in all_ids and off.find("picture") is not None
+                        and off.findtext("categoryId") != DEL_CAT):  # удалённые с Прома не возвращаем
                     kept[oid] = {"keep": off}
                     gone += 1
         except ET.ParseError:
@@ -430,9 +431,6 @@ def write_yml(offers, cats):
             if "keep" in o:
                 el = o["keep"]
                 el.set("available", "false")
-                c = el.find("categoryId")
-                if c is not None:
-                    c.text = DEL_CAT  # ASG больше не отдаёт — тоже на удаление
                 if not any(pp.get("name") == "Код запчасти" for pp in el.findall("param")):
                     pc = ET.SubElement(el, "param", name="Код запчасти")
                     pc.text = (el.findtext("vendorCode") or "").replace(PREFIX, "", 1)
