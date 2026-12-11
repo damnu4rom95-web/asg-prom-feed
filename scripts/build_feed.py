@@ -447,6 +447,10 @@ def write_yml(offers, cats):
                 f.write(f"<vendor>{escape(o['brand'])}</vendor>\n")
             f.write(f"<vendorCode>{escape(oid)}</vendorCode>\n")
             f.write(f"<quantity_in_stock>{o['qty']}</quantity_in_stock>\n")
+            # Пром для автотоваров требует характеристики «Код запчасти» и «Производитель»
+            f.write(f'<param name="Код запчасти">{escape(o["article"])}</param>\n')
+            if o["brand"]:
+                f.write(f'<param name="Производитель">{escape(o["brand"])}</param>\n')
             args = (o["brand"], o["article"], cat_name, o["desc"])
             d_ru = texts.description("ru", name_ru, o["brand"], o["article"], texts.to_ru(cat_name), o["desc"], top)
             d_ua = texts.description("ua", name_ua, *args, top)
