@@ -114,11 +114,14 @@ def describe(obj, depth=0):
 
 
 def fetch_prices():
-    items, page, last = [], 1, None
+    items, page, last, titles = [], 1, None, {}
     while True:
         data = call("/prices", {"page": page})
         if page == 1:
             print("Структура ответа /prices:", json.dumps(describe(data), ensure_ascii=False)[:3000])
+            d = data.get("data") if isinstance(data, dict) else None
+            if isinstance(d, dict) and isinstance(d.get("titles"), dict):
+                titles = d["titles"]
         chunk = find_list(data) or []
         if not chunk:
             break
@@ -132,7 +135,7 @@ def fetch_prices():
         if page > 5000:
             break
     print(f"Получено строк прайса: {len(items)} (страниц: {page})")
-    return items
+    return items, titles
 
 
 def fetch_images(ids):
@@ -146,9 +149,11 @@ def fetch_images(ids):
         if rows:
             for r in rows:
                 pid = str(pick(r, "product_id", "id", "productId", default=""))
-                url = pick(r, "url", "image", "image_url", "src", "link")
-                if pid and url:
-                    pics.setdefault(pid, []).append(url)
+                urls = pick(r, "original_images", "images", "url", "image", "image_url", "src", "link", default=[])
+                if isinstance(urls, str):
+                    urls = [urls]
+                if pid:
+                    pics.setdefault(pid, []).extend(u for u in urls if isinstance(u, str) and u.startswith("http"))
         elif isinstance(data, dict):
             src = data.get("data", data)
             if isinstance(src, dict):
@@ -168,6 +173,32 @@ def retail(cost, rrp):
     if ROUND_TO_9 and price % 10 != 9:
         price = price - price % 10 + 9
     return price
+
+
+def map_fields(items, titles):
+    """По названиям колонок из ответа ASG определяем склад Одесса и закупочную цену."""
+    keys = sorted(items[0].keys())
+    print("Названия колонок ASG:", json.dumps(titles, ensure_ascii=False))
+    t = {k: str(titles.get(k, "")).lower() for k in keys}
+    env_stock = [x.strip() for x in os.environ.get("STOCK_FIELDS", "").split(",") if x.strip()]
+    stock = env_stock or [k for k in keys if k.startswith("count") and ("одес" in t[k] or "odes" in t[k])]
+    cost = os.environ.get("COST_FIELD", "").strip() or next(
+        (k for k in keys if k.startswith("price") and ("знижк" in t[k] or "скидк" in t[k])), "")
+    rrp = os.environ.get("RRP_FIELD", "").strip() or next(
+        (k for k in keys if k.startswith("price") and any(w in t[k] for w in ("мрц", "ррц", "рекоменд"))), "")
+    for k in keys:
+        if k.startswith("count"):
+            vals = {}
+            for it in items:
+                v = str(it.get(k))
+                vals[v] = vals.get(v, 0) + 1
+            top = sorted(vals.items(), key=lambda x: -x[1])[:12]
+            print(f"Значения {k} ({titles.get(k, '')}):", top)
+    for k in keys:
+        if k.startswith("price"):
+            print(f"Примеры {k} ({titles.get(k, '')}):", [it.get(k) for it in items[:5]])
+    print(f"Склад для наличия: {stock or 'НЕ НАЙДЕН'}; закупка: {cost or 'НЕ НАЙДЕНА'}; РРЦ: {rrp or 'нет'}")
+    return stock, cost, rrp
 
 
 def stock_of(it):
@@ -201,10 +232,17 @@ def main():
         if cid:
             cats[cid] = (str(pick(c, "name", "title", default=cid)), str(pick(c, "parent_id", "parentId", default="") or ""))
 
-    items = fetch_prices()
+    items, titles = fetch_prices()
     if not items:
         sys.exit("ASG вернул пустой прайс, фид не обновляю")
     print("Поля товара:", sorted(items[0].keys()))
+    stock_fields, cost_field, rrp_field = map_fields(items, titles)
+    if not cats:
+        for it in items:
+            cid = str(it.get("category_id") or "")
+            if cid:
+                cats.setdefault(cid, (str(it.get("category") or cid), ""))
+    print("Категорий:", len(cats))
 
     offers, stats = {}, {"всего": 0, "с ценой": 0, "с фото": 0, "с описанием": 0, "выставлено": 0}
     for it in items:
@@ -213,14 +251,15 @@ def main():
         article = str(pick(it, "article", "articul", "code", "sku", default=pid)).strip()
         if not article:
             continue
-        cost = num(pick(it, "price_discount", "discount_price", "price", "cost", default=0))
-        rrp = num(pick(it, "rrp", "mrc", "price_rrp", "recommended_price", default=0))
+        cost = num(it.get(cost_field)) if cost_field else 0.0
+        rrp = num(it.get(rrp_field)) if rrp_field else 0.0
         if cost > 0:
             stats["с ценой"] += 1
         desc = str(pick(it, "description", "descr", "info", default="") or "")
         if desc:
             stats["с описанием"] += 1
-        qty_asg = stock_of(it)
+        # Только склад Одесса: остальные склады (доставка) не учитываем вообще.
+        qty_asg = int(sum(num(str(it.get(k)).replace(">", "").replace("<", "")) for k in stock_fields))
         qty = qty_asg - RESERVE if qty_asg >= MIN_STOCK else 0
         if cost <= 0:
             qty = 0
