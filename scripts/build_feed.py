@@ -201,7 +201,12 @@ def clean_brand(b):
     """«CHAMPION_» → «CHAMPION», «Bi-Power L» → «Bi-Power», «LEMBERG battery» → «LEMBERG»: Пром знает бренды без хвостов."""
     b = re.sub(r"[_\s]+$", "", b.strip())
     b = re.sub(r"\s+(L|battery|filters?)$", "", b, flags=re.I)
-    return b.strip()
+    b = re.sub(r"\s+(GmbH|AG|Ltd|LLC|S\.?A\.?)$", "", b, flags=re.I)
+    return BRAND_ALIAS.get(b.strip().upper(), b.strip())
+
+
+# Бренды, которые Пром не узнаёт в написании ASG
+BRAND_ALIAS = {"G-PARD": "GPARD"}
 
 
 def retail(cost, rrp, markup=None):
