@@ -183,7 +183,9 @@ def map_fields(items, titles):
     env_stock = [x.strip() for x in os.environ.get("STOCK_FIELDS", "").split(",") if x.strip()]
     stock = env_stock or [k for k in keys if k.startswith("count") and ("одес" in t[k] or "odes" in t[k])]
     cost = os.environ.get("COST_FIELD", "").strip() or next(
-        (k for k in keys if k.startswith("price") and ("знижк" in t[k] or "скидк" in t[k])), "")
+        (k for k in keys if k.startswith("price") and ("знижк" in t[k] or "скидк" in t[k])), "") or (
+        # «Ціна UAH» = цена закупки для этого клиента (ниже «Базової ціни»)
+        "price_currency_980" if "price_currency_980" in keys else "")
     rrp = os.environ.get("RRP_FIELD", "").strip() or next(
         (k for k in keys if k.startswith("price") and any(w in t[k] for w in ("мрц", "ррц", "рекоменд"))), "")
     for k in keys:
