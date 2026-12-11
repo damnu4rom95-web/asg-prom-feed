@@ -12,6 +12,7 @@
 import hashlib
 import json
 import math
+import re
 import os
 import sys
 import time
@@ -196,6 +197,13 @@ def fetch_images(ids):
     return pics
 
 
+def clean_brand(b):
+    """«CHAMPION_» → «CHAMPION», «Bi-Power L» → «Bi-Power», «LEMBERG battery» → «LEMBERG»: Пром знает бренды без хвостов."""
+    b = re.sub(r"[_\s]+$", "", b.strip())
+    b = re.sub(r"\s+(L|battery|filters?)$", "", b, flags=re.I)
+    return b.strip()
+
+
 def retail(cost, rrp, markup=None):
     markup = MARKUP if markup is None else markup
     price = max(cost * (1 + markup / 100), cost + MIN_MARGIN)
@@ -313,7 +321,7 @@ def main():
             "pid": pid,
             "article": article,
             "name": str(pick(it, "name", "title", "product_name", default=article)).strip(),
-            "brand": str(pick(it, "brand", "producer", "manufacturer", "vendor", default="")).strip(),
+            "brand": clean_brand(str(pick(it, "brand", "producer", "manufacturer", "vendor", default=""))),
             "cat": str(pick(it, "category_id", "categoryId", "category", default="")),
             "price": retail(cost, rrp) if cost > 0 else 0,
             "qty": max(qty, 0),
@@ -361,7 +369,7 @@ def main():
         tops[t] = tops.get(t, 0) + 1
     print("По группам:", sorted(tops.items(), key=lambda x: -x[1]))
 
-    cheap = [oid for oid, o in offers.items() if o["price"] < MIN_PRICE]
+    cheap = [oid for oid, o in offers.items() if o["price"] <= 0 or o["price"] < MIN_PRICE]  # без цены Пром не примет
     for oid in cheap:
         del offers[oid]
     print(f"Дешевле {MIN_PRICE:.0f} грн, не попали в фид: {len(cheap)}")
@@ -422,6 +430,9 @@ def write_yml(offers, cats):
             if "keep" in o:
                 el = o["keep"]
                 el.set("available", "false")
+                c = el.find("categoryId")
+                if c is not None:
+                    c.text = DEL_CAT  # ASG больше не отдаёт — тоже на удаление
                 q = el.find("quantity_in_stock")
                 if q is not None:
                     q.text = "0"

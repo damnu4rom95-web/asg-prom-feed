@@ -84,6 +84,8 @@ def oil_kind(lang, name):
     up = (name or "").upper()
     visc = re.findall(r"\b\d{1,2}W-?\d{2}\b", up)
     ua = lang == "ua"
+    if re.search(r"COOLANT|ANTIFREEZE|АНТИФРИЗ|\bG1[1-3]\+*", up):
+        return "антифриз"
     if re.search(r"\bATF\b|DEXRON|\bCVT\b", up):
         return "олива для АКПП" if ua else "масло для АКПП"
     if visc and re.match(r"(70|75|80|85|90)W", visc[0]):
@@ -106,7 +108,7 @@ def title(lang, name, top=""):
 
 def battery(lang, name):
     """«60 Ah/12V … (1) Euro» → ёмкость, полярность."""
-    m = re.search(r"(\d{2,3})\s*A[hч]", name or "", re.I)
+    m = re.search(r"(\d{2,3})\s*[AА][hч]", name or "", re.I)
     if not m:
         return []
     ah = m.group(1)
@@ -136,7 +138,7 @@ def _facts(lang, name, desc):
     if m:
         unit = {"L": "л", "Л": "л", "KG": "кг", "КГ": "кг", "ML": "мл", "МЛ": "мл"}[m.group(2)]
         f.append(("Об'єм / вага" if ua else "Объем / вес", f"{m.group(1)} {unit}"))
-    m = re.search(r"(\d{2,3})\s*A[hч]", up)
+    m = re.search(r"(\d{2,3})\s*[AА][HЧ]", up)
     if m:
         f.append(("Ємність" if ua else "Емкость", f"{m.group(1)} А·год" if ua else f"{m.group(1)} А·ч"))
         if "12V" in up:
