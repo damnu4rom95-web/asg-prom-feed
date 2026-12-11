@@ -433,6 +433,12 @@ def write_yml(offers, cats):
                 c = el.find("categoryId")
                 if c is not None:
                     c.text = DEL_CAT  # ASG больше не отдаёт — тоже на удаление
+                if not any(pp.get("name") == "Код запчасти" for pp in el.findall("param")):
+                    pc = ET.SubElement(el, "param", name="Код запчасти")
+                    pc.text = (el.findtext("vendorCode") or "").replace(PREFIX, "", 1)
+                    if el.findtext("vendor"):
+                        pv = ET.SubElement(el, "param", name="Производитель")
+                        pv.text = clean_brand(el.findtext("vendor"))
                 q = el.find("quantity_in_stock")
                 if q is not None:
                     q.text = "0"
