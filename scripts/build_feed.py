@@ -35,6 +35,7 @@ MAX_OFFERS = int(os.environ.get("MAX_OFFERS") or 9000)  # лимит пакет�
 OUT = sys.argv[1] if len(sys.argv) > 1 else "out/prom.yml"
 PREV = sys.argv[2] if len(sys.argv) > 2 else ""  # прошлый фид, чтобы пропавшие товары стали «нет в наличии»
 PREFIX = "ASG-"
+ROOT_CAT = "900000001"  # id главной группы «АСГ» в фиде
 
 HEADER = hashlib.sha256((LOGIN + SALT + PASSWORD).encode("utf-8")).hexdigest()
 TOKEN = None
@@ -363,9 +364,11 @@ def write_yml(offers, cats):
     with open(OUT, "w", encoding="utf-8") as f:
         f.write(f'<?xml version="1.0" encoding="UTF-8"?>\n<yml_catalog date="{now}">\n<shop>\n')
         f.write("<name>Rovex Parts</name>\n<currencies><currency id=\"UAH\" rate=\"1\"/></currencies>\n<categories>\n")
+        # Все группы ASG внутри одной главной группы «АСГ»: на Проме их легко найти и удалить разом.
+        f.write(f'<category id="{ROOT_CAT}">АСГ</category>\n')
         for cid, (name, parent) in cats.items():
-            p = f' parentId="{escape(parent)}"' if parent and parent in cats else ""
-            f.write(f'<category id="{escape(cid)}"{p}>ASG / {escape(name)}</category>\n')
+            pid_ = parent if parent and parent in cats else ROOT_CAT
+            f.write(f'<category id="{escape(cid)}" parentId="{escape(pid_)}">{escape(name)}</category>\n')
         f.write("</categories>\n<offers>\n")
         for oid, o in offers.items():
             if "keep" in o:
