@@ -390,6 +390,12 @@ def main():
     stats["в фиде"] = len(offers) + len(kept)
     offers.update(kept)
     # Убранные запчасти: в группу «АСГ на видалення», без наличия — чтобы на Проме удалить разом.
+    # Только те, что уже были загружены на Пром (иначе Пром создаст их заново).
+    on_prom = set()
+    lst = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "on_prom_ids.txt")
+    if os.path.exists(lst):
+        on_prom = set(open(lst, encoding="utf-8").read().split())
+    removed = {k: v for k, v in removed.items() if k in on_prom}
     for oid, o in removed.items():
         o["qty"] = 0
         o["cat"] = DEL_CAT
