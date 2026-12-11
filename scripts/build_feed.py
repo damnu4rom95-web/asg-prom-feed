@@ -3,7 +3,7 @@
 Секреты (Settings → Secrets and variables → Actions → Secrets):
   ASG_LOGIN, ASG_PASSWORD, ASG_SALT — логин, пароль кабинета ASG и секретная строка от менеджера.
 Переменные (там же → Variables), все необязательные:
-  MARKUP_PERCENT  наценка, % (по умолчанию 30)
+  MARKUP_PERCENT  наценка, % (по умолчанию 35, от закупки)
   MIN_MARGIN      минимальная наценка в гривнах (по умолчанию 50)
   MIN_STOCK       выставлять товар, только если у ASG не меньше стольких штук (по умолчанию 3)
   STOCK_RESERVE   сколько штук вычитать из остатка ASG (по умолчанию 2)
@@ -25,7 +25,7 @@ API = "https://api-online.asg.ua/api"
 LOGIN = os.environ.get("ASG_LOGIN", "").strip()
 PASSWORD = os.environ.get("ASG_PASSWORD", "")
 SALT = os.environ.get("ASG_SALT", "")
-MARKUP = float(os.environ.get("MARKUP_PERCENT") or 30)
+MARKUP = float(os.environ.get("MARKUP_PERCENT") or 35)
 MIN_MARGIN = float(os.environ.get("MIN_MARGIN") or 50)
 MIN_STOCK = int(os.environ.get("MIN_STOCK") or 3)
 RESERVE = int(os.environ.get("STOCK_RESERVE") or 2)
