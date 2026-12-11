@@ -385,8 +385,13 @@ def write_yml(offers, cats):
             avail = "true" if o["qty"] > 0 else "false"
             f.write(f'<offer id="{escape(oid)}" available="{avail}">\n')
             cat_name = cats.get(o["cat"], ("", ""))[0]
-            name_ua = o["name"]
-            name_ru = texts.to_ru(name_ua)
+            top_id = o["cat"]
+            while cats.get(top_id, ("", ""))[1] in cats:
+                top_id = cats[top_id][1]
+            top = cats.get(top_id, ("", ""))[0]
+            name_ua = texts.title("ua", o["name"], top)
+            name_ru = texts.title("ru", texts.to_ru(o["name"]), top)
+
             f.write(f"<name>{escape(name_ru)}</name>\n<name_ua>{escape(name_ua)}</name_ua>\n")
             f.write(f"<price>{o['price']}</price>\n<currencyId>UAH</currencyId>\n")
             if o["cat"] in cats:
@@ -398,12 +403,12 @@ def write_yml(offers, cats):
             f.write(f"<vendorCode>{escape(oid)}</vendorCode>\n")
             f.write(f"<quantity_in_stock>{o['qty']}</quantity_in_stock>\n")
             args = (o["brand"], o["article"], cat_name, o["desc"])
-            d_ru = texts.description("ru", name_ru, o["brand"], o["article"], texts.to_ru(cat_name), o["desc"])
-            d_ua = texts.description("ua", name_ua, *args)
+            d_ru = texts.description("ru", name_ru, o["brand"], o["article"], texts.to_ru(cat_name), o["desc"], top)
+            d_ua = texts.description("ua", name_ua, *args, top)
             f.write(f"<description><![CDATA[{d_ru.replace(']]>', '')}]]></description>\n")
             f.write(f"<description_ua><![CDATA[{d_ua.replace(']]>', '')}]]></description_ua>\n")
-            f.write(f"<keywords>{escape(texts.keywords('ru', name_ru, o['brand'], o['article'], texts.to_ru(cat_name), texts.to_ru(o['desc'])))}</keywords>\n")
-            f.write(f"<keywords_ua>{escape(texts.keywords('ua', name_ua, *args))}</keywords_ua>\n")
+            f.write(f"<keywords>{escape(texts.keywords('ru', name_ru, o['brand'], o['article'], texts.to_ru(cat_name), texts.to_ru(o['desc']), top))}</keywords>\n")
+            f.write(f"<keywords_ua>{escape(texts.keywords('ua', name_ua, *args, top))}</keywords_ua>\n")
             f.write("</offer>\n")
         f.write("</offers>\n</shop>\n</yml_catalog>\n")
 

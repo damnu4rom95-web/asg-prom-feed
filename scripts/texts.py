@@ -49,13 +49,76 @@ def makes(desc):
     return found[:5]
 
 
+# Тип товара по главной группе ASG, если из названия не понять
+_TOP_KIND = {
+    "Акумуляторні батареї": ("акумулятор", "аккумулятор"),
+    "Мастильні матеріали": ("мастило", "смазка"),
+    "Фільтри": ("фільтр", "фильтр"),
+    "Автохімія": ("автохімія", "автохимия"),
+    "Експлуатаційні рідини": ("технічна рідина", "техническая жидкость"),
+    "Аксесуари": ("автоаксесуари", "автоаксессуары"),
+    "Фарби, матеріали": ("автофарба", "автокраска"),
+}
+
+
+def top_kind(lang, top, name):
+    pair = _TOP_KIND.get(top or "")
+    if not pair:
+        return ""
+    w = pair[0] if lang == "ua" else pair[1]
+    return "" if w.split()[0][:5].lower() in (name or "").lower() else w
+
+
+def oil_kind(lang, name):
+    up = (name or "").upper()
+    visc = re.findall(r"\b\d{1,2}W-?\d{2}\b", up)
+    ua = lang == "ua"
+    if re.search(r"\bATF\b|DEXRON|\bCVT\b", up):
+        return "олива для АКПП" if ua else "масло для АКПП"
+    if visc and re.match(r"(70|75|80|85|90)W", visc[0]):
+        return "трансмісійна олива" if ua else "трансмиссионное масло"
+    if visc:
+        return "моторна олива" if ua else "моторное масло"
+    return ""
+
+
+def title(lang, name, top=""):
+    """Если в названии нет слов, что это за товар, ставим тип впереди: «Акумулятор 60 Ah/12V …», «Моторна олива Castrol …»."""
+    name = re.sub(r"\s+", " ", re.sub(r"\bNEW!*|!{2,}", " ", name or "")).strip()
+    if kind(name):
+        return name
+    t = (oil_kind(lang, name) if top == "Мастильні матеріали" else "") or top_kind(lang, top, name)
+    if not t:
+        return name
+    return t[:1].upper() + t[1:] + " " + name.strip()
+
+
+def battery(lang, name):
+    """«60 Ah/12V … (1) Euro» → ёмкость, полярность."""
+    m = re.search(r"(\d{2,3})\s*A[hч]", name or "", re.I)
+    if not m:
+        return []
+    ah = m.group(1)
+    ua = lang == "ua"
+    a = "акумулятор" if ua else "аккумулятор"
+    out = [f"{a} {ah}Ah", f"{a} {ah} Ah 12V", f"{a} {ah} А/год" if ua else f"{a} {ah} Ач",
+           f"{a} автомобільний {ah}Ah" if ua else f"{a} автомобильный {ah}Ah", "АКБ " + ah + "Ah"]
+    pol = re.search(r"\((0|1)\)", name)
+    if pol:
+        out.append((f"{a} {ah}Ah зворотна полярність" if pol.group(1) == "0" else f"{a} {ah}Ah пряма полярність") if ua else
+                   (f"{a} {ah}Ah обратная полярность" if pol.group(1) == "0" else f"{a} {ah}Ah прямая полярность"))
+    return out
+
+
 def _p(s):
     return html.escape(s, quote=False)
 
 
-def description(lang, name, brand, article, cat, desc):
+def description(lang, name, brand, article, cat, desc, top=""):
     ua = lang == "ua"
-    rows = [("Бренд", brand), ("Артикул", article), ("Група" if ua else "Группа", cat)]
+    t = kind(name) or top_kind(lang, top, "") or ""
+    rows = [("Тип товару" if ua else "Тип товара", t[:1].upper() + t[1:]), ("Бренд", brand), ("Артикул", article),
+            ("Група" if ua else "Группа", cat)]
     out = [f"<p><b>{_p(name)}</b></p><ul>"]
     out += [f"<li>{k}: {_p(v)}</li>" for k, v in rows if v]
     out.append("</ul>")
@@ -76,11 +139,11 @@ def kind(name):
     return max(runs, key=len).strip(" ,-") if runs else ""
 
 
-def keywords(lang, name, brand, article, cat, desc):
+def keywords(lang, name, brand, article, cat, desc, top=""):
     """Теги только из того, что есть в названии товара (+ марки авто из применяемости)."""
     ua = lang == "ua"
     name = re.sub(r"\s+", " ", name or "").strip()
-    k = kind(name).lower()
+    k = (kind(name) or top_kind(lang, top, name)).lower()
     # упаковка: «4X4L» → «4L», «1Lx12» → «1L», «(x4)» и «x4» убираем
     clean = re.sub(r"\b\d+\s*[xх]\s*(\d+(?:[.,]\d+)?\s*(?:L|Л|KG|КГ|ML|МЛ)\b)", r"\1", name, flags=re.I)
     clean = re.sub(r"(\d(?:L|KG|ML))\s*[xх]\s*\d+\b", r"\1", clean, flags=re.I)
@@ -89,6 +152,9 @@ def keywords(lang, name, brand, article, cat, desc):
     art2 = re.sub(r"[\s\-./]", "", article or "")
     visc = re.findall(r"\b\d{1,2}W-?\d{2}\b", name, re.I)
     words = [clean, name, article, art2, f"{brand} {article}", brand, k, f"{k} {brand}"]
+    if k and k not in name.lower():
+        words += [f"{k} {clean}", f"{k} {brand} {clean}"]
+    words += battery(lang, name)
     # Название без артикула и куски названия: «VipOil Classic 10W-40», «Classic 10W-40 5L»…
     toks = [t for t in clean.split() if t.upper() != (article or "").upper() and t != "-"]
     bare = " ".join(toks)
