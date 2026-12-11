@@ -110,6 +110,17 @@ def keywords(lang, name, brand, article, cat, desc):
         words += [dk, f"{dk} {brand}"] + [f"{dk} {v.upper()}" for v in visc[:1]]
     for sp in re.findall(r"\b(?:API|ACEA|ILSAC|VW|MB|BMW LL|DEXOS|JASO)[\s-]?[A-Z0-9][\w./-]{0,10}", d)[:4]:
         words += [sp.strip(" ,."), f"{brand} {sp.strip(' ,.')}"]
+    # Тип масла по названию, если в тексте не сказано: моторное / трансмиссионное / для АКПП
+    up = name.upper()
+    oilkind = ""
+    if re.search(r"\bATF\b|DEXRON|CVT", up):
+        oilkind = "олива для АКПП" if ua else "масло для АКПП"
+    elif visc and re.match(r"(70|75|80|85|90)W", visc[0].upper()):
+        oilkind = "трансмісійна олива" if ua else "трансмиссионное масло"
+    elif visc:
+        oilkind = "моторна олива" if ua else "моторное масло"
+    if oilkind:
+        words += [oilkind, f"{oilkind} {brand}"] + [f"{oilkind} {v.upper()}" for v in visc[:1]]
     if visc:
         oil = "олива" if ua else "масло"
         words += [f"{oil} {visc[0].upper()}", f"{oil} {brand} {visc[0].upper()}"]
