@@ -1,0 +1,302 @@
+"""Берёт прайс ASG по API и собирает YML-фид для автоимпорта Prom.ua.
+
+Секреты (Settings → Secrets and variables → Actions → Secrets):
+  ASG_LOGIN, ASG_PASSWORD, ASG_SALT — логин, пароль кабинета ASG и секретная строка от менеджера.
+Переменные (там же → Variables), все необязательные:
+  MARKUP_PERCENT  наценка, % (по умолчанию 30)
+  MIN_MARGIN      минимальная наценка в гривнах (по умолчанию 50)
+  MIN_STOCK       выставлять товар, только если у ASG не меньше стольких штук (по умолчанию 3)
+  STOCK_RESERVE   сколько штук вычитать из остатка ASG (по умолчанию 2)
+  ROUND_TO_9      1 = округлять цену вверх до ...9 (по умолчанию 1)
+"""
+import hashlib
+import json
+import math
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone, timedelta
+from xml.sax.saxutils import escape
+
+API = "https://api-online.asg.ua/api"
+LOGIN = os.environ.get("ASG_LOGIN", "").strip()
+PASSWORD = os.environ.get("ASG_PASSWORD", "")
+SALT = os.environ.get("ASG_SALT", "")
+MARKUP = float(os.environ.get("MARKUP_PERCENT") or 30)
+MIN_MARGIN = float(os.environ.get("MIN_MARGIN") or 50)
+MIN_STOCK = int(os.environ.get("MIN_STOCK") or 3)
+RESERVE = int(os.environ.get("STOCK_RESERVE") or 2)
+ROUND_TO_9 = (os.environ.get("ROUND_TO_9") or "1") == "1"
+OUT = sys.argv[1] if len(sys.argv) > 1 else "out/prom.yml"
+PREV = sys.argv[2] if len(sys.argv) > 2 else ""  # прошлый фид, чтобы пропавшие товары стали «нет в наличии»
+PREFIX = "ASG-"
+
+HEADER = hashlib.sha256((LOGIN + SALT + PASSWORD).encode("utf-8")).hexdigest()
+TOKEN = None
+
+
+def call(path, body=None, retries=5):
+    for attempt in range(retries):
+        req = urllib.request.Request(API + path, data=json.dumps(body or {}).encode(), method="POST")
+        req.add_header("Content-Type", "application/json")
+        req.add_header("Accept", "application/json")
+        req.add_header("X-ASG-Header", HEADER)
+        if TOKEN:
+            req.add_header("Authorization", "Bearer " + TOKEN)
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and attempt < retries - 1:
+                wait = int(e.headers.get("Retry-After") or 10 * (attempt + 1))
+                print(f"{path}: 429, жду {wait} c")
+                time.sleep(wait)
+                continue
+            text = e.read().decode("utf-8", "replace")[:500]
+            sys.exit(f"Ошибка API {path}: HTTP {e.code}. Ответ: {text}")
+    sys.exit(f"Ошибка API {path}: слишком много повторов")
+
+
+def find_token(obj):
+    if isinstance(obj, dict):
+        for k in ("access_token", "token", "jwt"):
+            if isinstance(obj.get(k), str):
+                return obj[k]
+        for v in obj.values():
+            t = find_token(v)
+            if t:
+                return t
+    return None
+
+
+def find_list(obj):
+    """Первый список словарей в ответе (сами товары)."""
+    if isinstance(obj, list) and (not obj or isinstance(obj[0], dict)):
+        return obj
+    if isinstance(obj, dict):
+        for k in ("data", "items", "products", "prices", "result"):
+            if k in obj:
+                r = find_list(obj[k])
+                if r is not None:
+                    return r
+        for v in obj.values():
+            r = find_list(v)
+            if r is not None:
+                return r
+    return None
+
+
+def pick(it, *names, default=None):
+    for n in names:
+        v = it.get(n)
+        if v not in (None, "", []):
+            return v
+    return default
+
+
+def num(v):
+    try:
+        return float(str(v).replace(",", ".").replace(" ", ""))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def describe(obj, depth=0):
+    """Структура ответа без значений: для первой настройки сопоставления полей."""
+    if isinstance(obj, dict):
+        return {k: describe(v, depth + 1) for k, v in obj.items()} if depth < 4 else "{…}"
+    if isinstance(obj, list):
+        return [describe(obj[0], depth + 1)] if obj else []
+    return type(obj).__name__
+
+
+def fetch_prices():
+    items, page, last = [], 1, None
+    while True:
+        data = call("/prices", {"page": page})
+        if page == 1:
+            print("Структура ответа /prices:", json.dumps(describe(data), ensure_ascii=False)[:3000])
+        chunk = find_list(data) or []
+        if not chunk:
+            break
+        items.extend(chunk)
+        if isinstance(data, dict):
+            meta = data.get("meta") or data
+            last = meta.get("last_page") or meta.get("lastPage") or last
+        if last and page >= int(last):
+            break
+        page += 1
+        if page > 5000:
+            break
+    print(f"Получено строк прайса: {len(items)} (страниц: {page})")
+    return items
+
+
+def fetch_images(ids):
+    pics = {}
+    for i in range(0, len(ids), 100):
+        part = ids[i:i + 100]
+        data = call("/product-images", {"product_ids": part, "search_by_id": True})
+        if i == 0:
+            print("Структура ответа /product-images:", json.dumps(describe(data), ensure_ascii=False)[:1500])
+        rows = find_list(data)
+        if rows:
+            for r in rows:
+                pid = str(pick(r, "product_id", "id", "productId", default=""))
+                url = pick(r, "url", "image", "image_url", "src", "link")
+                if pid and url:
+                    pics.setdefault(pid, []).append(url)
+        elif isinstance(data, dict):
+            src = data.get("data", data)
+            if isinstance(src, dict):
+                for pid, urls in src.items():
+                    if isinstance(urls, str):
+                        urls = [urls]
+                    if isinstance(urls, list):
+                        pics.setdefault(str(pid), []).extend(u for u in urls if isinstance(u, str))
+    return pics
+
+
+def retail(cost, rrp):
+    price = max(cost * (1 + MARKUP / 100), cost + MIN_MARGIN)
+    if rrp:
+        price = max(price, rrp)
+    price = math.ceil(price)
+    if ROUND_TO_9 and price % 10 != 9:
+        price = price - price % 10 + 9
+    return price
+
+
+def stock_of(it):
+    """Количество «в наличии» на складе. Если ASG отдаёт только признак, считаем 0 / MIN_STOCK."""
+    for k in ("in_stock", "stock", "quantity", "qty", "count", "available_quantity", "rest"):
+        if k in it:
+            v = it[k]
+            if isinstance(v, bool):
+                return MIN_STOCK + RESERVE if v else 0
+            if isinstance(v, dict):
+                return int(sum(num(x) for x in v.values()))
+            if isinstance(v, list):
+                return int(sum(num(pick(x, "quantity", "qty", "count", default=0)) for x in v if isinstance(x, dict)))
+            return int(num(str(v).replace(">", "").replace("<", "")))
+    return 0
+
+
+def main():
+    global TOKEN
+    if not (LOGIN and PASSWORD and SALT):
+        sys.exit("Не заданы секреты ASG_LOGIN, ASG_PASSWORD или ASG_SALT")
+    TOKEN = find_token(call("/auth/login", {"login": LOGIN, "password": PASSWORD}))
+    if not TOKEN:
+        sys.exit("Вход в API ASG не удался: токен не получен")
+    print("Вход в API ASG выполнен")
+
+    cats_raw = find_list(call("/categories")) or []
+    cats = {}
+    for c in cats_raw:
+        cid = str(pick(c, "id", "category_id", default=""))
+        if cid:
+            cats[cid] = (str(pick(c, "name", "title", default=cid)), str(pick(c, "parent_id", "parentId", default="") or ""))
+
+    items = fetch_prices()
+    if not items:
+        sys.exit("ASG вернул пустой прайс, фид не обновляю")
+    print("Поля товара:", sorted(items[0].keys()))
+
+    offers, stats = {}, {"всего": 0, "с ценой": 0, "с фото": 0, "с описанием": 0, "выставлено": 0}
+    for it in items:
+        stats["всего"] += 1
+        pid = str(pick(it, "id", "product_id", default=""))
+        article = str(pick(it, "article", "articul", "code", "sku", default=pid)).strip()
+        if not article:
+            continue
+        cost = num(pick(it, "price_discount", "discount_price", "price", "cost", default=0))
+        rrp = num(pick(it, "rrp", "mrc", "price_rrp", "recommended_price", default=0))
+        if cost > 0:
+            stats["с ценой"] += 1
+        desc = str(pick(it, "description", "descr", "info", default="") or "")
+        if desc:
+            stats["с описанием"] += 1
+        qty_asg = stock_of(it)
+        qty = qty_asg - RESERVE if qty_asg >= MIN_STOCK else 0
+        if cost <= 0:
+            qty = 0
+        oid = PREFIX + article.replace(" ", "")
+        offers[oid] = {
+            "pid": pid,
+            "article": article,
+            "name": str(pick(it, "name", "title", "product_name", default=article)).strip(),
+            "brand": str(pick(it, "brand", "producer", "manufacturer", "vendor", default="")).strip(),
+            "cat": str(pick(it, "category_id", "categoryId", "category", default="")),
+            "price": retail(cost, rrp) if cost > 0 else 0,
+            "qty": max(qty, 0),
+            "desc": desc,
+            "pics": [],
+        }
+        if qty > 0:
+            stats["выставлено"] += 1
+
+    pics = fetch_images([o["pid"] for o in offers.values() if o["pid"]])
+    for o in offers.values():
+        o["pics"] = pics.get(o["pid"], [])[:10]
+        if o["pics"]:
+            stats["с фото"] += 1
+
+    # Товары из прошлого фида, которых ASG больше не отдаёт: оставляем «нет в наличии».
+    gone = 0
+    if PREV and os.path.exists(PREV):
+        try:
+            for off in ET.parse(PREV).getroot().iter("offer"):
+                oid = off.get("id", "")
+                if oid.startswith(PREFIX) and oid not in offers:
+                    offers[oid] = {"keep": off}
+                    gone += 1
+        except ET.ParseError:
+            print("Прошлый фид не читается, пропускаю")
+
+    write_yml(offers, cats)
+    print("Итог:", ", ".join(f"{k}: {v}" for k, v in stats.items()), f", пропало у ASG: {gone}")
+
+
+def write_yml(offers, cats):
+    now = datetime.now(timezone(timedelta(hours=2))).strftime("%Y-%m-%d %H:%M")
+    os.makedirs(os.path.dirname(OUT) or ".", exist_ok=True)
+    with open(OUT, "w", encoding="utf-8") as f:
+        f.write(f'<?xml version="1.0" encoding="UTF-8"?>\n<yml_catalog date="{now}">\n<shop>\n')
+        f.write("<name>Rovex Parts</name>\n<currencies><currency id=\"UAH\" rate=\"1\"/></currencies>\n<categories>\n")
+        for cid, (name, parent) in cats.items():
+            p = f' parentId="{escape(parent)}"' if parent and parent in cats else ""
+            f.write(f'<category id="{escape(cid)}"{p}>ASG / {escape(name)}</category>\n')
+        f.write("</categories>\n<offers>\n")
+        for oid, o in offers.items():
+            if "keep" in o:
+                el = o["keep"]
+                el.set("available", "false")
+                q = el.find("quantity_in_stock")
+                if q is not None:
+                    q.text = "0"
+                f.write(ET.tostring(el, encoding="unicode").strip() + "\n")
+                continue
+            avail = "true" if o["qty"] > 0 else "false"
+            f.write(f'<offer id="{escape(oid)}" available="{avail}">\n')
+            f.write(f"<name>{escape(o['name'])}</name>\n")
+            f.write(f"<price>{o['price']}</price>\n<currencyId>UAH</currencyId>\n")
+            if o["cat"] in cats:
+                f.write(f"<categoryId>{escape(o['cat'])}</categoryId>\n")
+            for u in o["pics"]:
+                f.write(f"<picture>{escape(u)}</picture>\n")
+            if o["brand"]:
+                f.write(f"<vendor>{escape(o['brand'])}</vendor>\n")
+            f.write(f"<vendorCode>{escape(oid)}</vendorCode>\n")
+            f.write(f"<quantity_in_stock>{o['qty']}</quantity_in_stock>\n")
+            if o["desc"]:
+                f.write(f"<description><![CDATA[{o['desc'].replace(']]>', '')}]]></description>\n")
+            f.write("</offer>\n")
+        f.write("</offers>\n</shop>\n</yml_catalog>\n")
+
+
+if __name__ == "__main__":
+    main()

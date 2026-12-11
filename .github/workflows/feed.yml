@@ -1,0 +1,61 @@
+name: Фид ASG для Prom
+
+on:
+  schedule:
+    # 03:00 UTC = 05:00 по Киеву зимой, 06:00 летом
+    - cron: '0 3 * * *'
+    # Повтор через час, если первый запуск не прошёл
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: feed
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Уже обновлено сегодня?
+        id: fresh
+        run: |
+          if [ "${{ github.event.schedule }}" = "0 4 * * *" ] && git fetch -q origin feed 2>/dev/null; then
+            age=$(( $(date +%s) - $(git log -1 --format=%ct FETCH_HEAD) ))
+            if [ "$age" -lt 7200 ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; echo "Фид свежий, повтор не нужен"; fi
+          fi
+
+      - uses: actions/setup-python@v6
+        if: steps.fresh.outputs.skip != '1'
+        with:
+          python-version: '3.12'
+
+      - name: Прошлый фид
+        if: steps.fresh.outputs.skip != '1'
+        run: git fetch -q origin feed && git show FETCH_HEAD:prom.yml > prev.yml || true
+
+      - name: Собрать фид
+        if: steps.fresh.outputs.skip != '1'
+        env:
+          ASG_LOGIN: ${{ secrets.ASG_LOGIN }}
+          ASG_PASSWORD: ${{ secrets.ASG_PASSWORD }}
+          ASG_SALT: ${{ secrets.ASG_SALT }}
+          MARKUP_PERCENT: ${{ vars.MARKUP_PERCENT }}
+          MIN_MARGIN: ${{ vars.MIN_MARGIN }}
+          MIN_STOCK: ${{ vars.MIN_STOCK }}
+          STOCK_RESERVE: ${{ vars.STOCK_RESERVE }}
+          ROUND_TO_9: ${{ vars.ROUND_TO_9 }}
+        run: python scripts/build_feed.py out/prom.yml prev.yml
+
+      - name: Опубликовать в ветку feed
+        if: steps.fresh.outputs.skip != '1'
+        run: |
+          cd out
+          git init -q -b feed
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add prom.yml
+          git commit -q -m "Фид ASG на $(date +%F)"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed
