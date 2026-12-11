@@ -199,6 +199,15 @@ def map_fields(items, titles):
     for k in keys:
         if k.startswith("price"):
             print(f"Примеры {k} ({titles.get(k, '')}):", [it.get(k) for it in items[:5]])
+    for k in keys:
+        if k.startswith("count") and k not in stock:
+            for mark in ("+", "-"):
+                ex = [it for it in items if str(it.get(k)) == mark][:5]
+                print(f"Примеры {k}={mark}:", [(it.get("article"), it.get("brand"), str(it.get("name"))[:40],
+                                              {s_: it.get(s_) for s_ in stock}) for it in ex])
+    if stock:
+        zero = sum(1 for it in items if all(num(it.get(s_)) <= 0 for s_ in stock))
+        print(f"Товаров с нулём в Одессе: {zero}")
     print(f"Склад для наличия: {stock or 'НЕ НАЙДЕН'}; закупка: {cost or 'НЕ НАЙДЕНА'}; РРЦ: {rrp or 'нет'}")
     return stock, cost, rrp
 
