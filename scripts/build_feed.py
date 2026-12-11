@@ -327,7 +327,8 @@ def main():
         try:
             for off in ET.parse(PREV).getroot().iter("offer"):
                 oid = off.get("id", "")
-                if oid.startswith(PREFIX) and oid not in offers:
+                # Без фото такой товар на Пром не попадал, держать его в фиде незачем.
+                if oid.startswith(PREFIX) and oid not in offers and off.find("picture") is not None:
                     offers[oid] = {"keep": off}
                     gone += 1
         except ET.ParseError:
