@@ -2,10 +2,13 @@ name: Фид ASG для Prom
 
 on:
   schedule:
-    # 03:00 UTC = 05:00 по Киеву зимой, 06:00 летом
+    # 03:00 UTC = 05:00 по Киеву зимой (06:00 летом): основной запуск
     - cron: '0 3 * * *'
-    # Повтор через час, если первый запуск не прошёл
-    - cron: '0 4 * * *'
+    # Повторы утром (07:00, 09:00, 11:00 по Киеву), если основной не прошёл.
+    # Если фид уже свежий (моложе 12 ч), повтор ничего не делает.
+    - cron: '0 5 * * *'
+    - cron: '0 7 * * *'
+    - cron: '0 9 * * *'
   workflow_dispatch:
 
 permissions:
@@ -22,9 +25,11 @@ jobs:
       - name: Уже обновлено сегодня?
         id: fresh
         run: |
-          if [ "${{ github.event.schedule }}" = "0 4 * * *" ] && git fetch -q origin feed 2>/dev/null; then
+          s="${{ github.event.schedule }}"
+          if [ -n "$s" ] && [ "$s" != "0 3 * * *" ] && git fetch -q origin feed 2>/dev/null; then
             age=$(( $(date +%s) - $(git log -1 --format=%ct FETCH_HEAD) ))
-            if [ "$age" -lt 7200 ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; echo "Фид свежий, повтор не нужен"; fi
+            msg=$(git log -1 --format=%s FETCH_HEAD)
+            if [ "$age" -lt 43200 ] && [[ "$msg" != *"снято"* ]]; then echo "skip=1" >> "$GITHUB_OUTPUT"; echo "Фид свежий, повтор не нужен"; fi
           fi
 
       - uses: actions/setup-python@v6
@@ -58,4 +63,30 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add prom.yml
           git commit -q -m "Фид ASG на $(date +%F)"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed
+
+      # Если собрать не удалось, а фиду больше 30 часов: снимаем все товары ASG с наличия,
+      # чтобы на Проме не висело устаревшее. Запуск всё равно помечается как ошибка (придёт уведомление).
+      - name: Старый фид, снять с наличия
+        if: failure() && steps.fresh.outputs.skip != '1'
+        run: |
+          git fetch -q origin feed || exit 0
+          age=$(( $(date +%s) - $(git log -1 --format=%ct FETCH_HEAD) ))
+          echo "Возраст фида: $((age/3600)) ч"
+          [ "$age" -gt 108000 ] || exit 0
+          mkdir -p stale && git show FETCH_HEAD:prom.yml > stale/prom.yml
+          python3 - <<'PY'
+          import re
+          p = "stale/prom.yml"
+          s = open(p, encoding="utf-8").read()
+          s = s.replace('available="true"', 'available="false"')
+          s = re.sub(r"<quantity_in_stock>\d+</quantity_in_stock>", "<quantity_in_stock>0</quantity_in_stock>", s)
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+          cd stale
+          git init -q -b feed
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add prom.yml
+          git commit -q -m "ASG не отвечает больше 30 ч: всё снято с наличия"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed
