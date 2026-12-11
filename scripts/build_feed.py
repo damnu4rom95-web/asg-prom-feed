@@ -138,6 +138,22 @@ def fetch_prices():
     return items, titles
 
 
+def fix_url(u):
+    # API отдаёт ссылки на cdn.3tak.net, а там 404. Те же файлы лежат на cdn.online.asg.ua (как в каталоге ASG).
+    return u.strip().replace("://cdn.3tak.net/", "://cdn.online.asg.ua/")
+
+
+def check_pics(urls):
+    ok = 0
+    for u in urls:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(u, method="HEAD"), timeout=30) as r:
+                ok += r.status == 200 and r.headers.get("Content-Type", "").startswith("image")
+        except Exception:
+            pass
+    print(f"Проверка фото: открываются {ok} из {len(urls)}", urls[:2])
+
+
 def fetch_images(ids):
     pics = {}
     for i in range(0, len(ids), 100):
@@ -153,7 +169,7 @@ def fetch_images(ids):
                 if isinstance(urls, str):
                     urls = [urls]
                 if pid:
-                    pics.setdefault(pid, []).extend(u for u in urls if isinstance(u, str) and u.startswith("http"))
+                    pics.setdefault(pid, []).extend(fix_url(u) for u in urls if isinstance(u, str) and u.startswith("http"))
         elif isinstance(data, dict):
             src = data.get("data", data)
             if isinstance(src, dict):
@@ -290,10 +306,20 @@ def main():
             stats["выставлено"] += 1
 
     pics = fetch_images([o["pid"] for o in offers.values() if o["pid"]])
-    for o in offers.values():
+    no_photo = 0
+    for oid in list(offers):
+        o = offers[oid]
         o["pics"] = pics.get(o["pid"], [])[:10]
         if o["pics"]:
             stats["с фото"] += 1
+        else:
+            # Без фото Пром товар не примет: в фид не берём.
+            if o["qty"] > 0:
+                stats["выставлено"] -= 1
+            del offers[oid]
+            no_photo += 1
+    print(f"Без фото, не попали в фид: {no_photo}")
+    check_pics([o["pics"][0] for o in list(offers.values())[:: max(1, len(offers) // 20)]][:20])
 
     # Товары из прошлого фида, которых ASG больше не отдаёт: оставляем «нет в наличии».
     gone = 0
