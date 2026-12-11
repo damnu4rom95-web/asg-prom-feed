@@ -33,7 +33,16 @@ MIN_MARGIN = float(os.environ.get("MIN_MARGIN") or 50)
 MIN_STOCK = int(os.environ.get("MIN_STOCK") or 1)
 RESERVE = int(os.environ.get("STOCK_RESERVE") or 0)
 ROUND_TO_9 = (os.environ.get("ROUND_TO_9") or "1") == "1"
-MIN_PRICE = float(os.environ.get("MIN_PRICE") or 500)  # цена на Проме (с наценкой) не ниже, грн
+MIN_PRICE = float(os.environ.get("MIN_PRICE") or 0)  # цена на Проме (с наценкой) не ниже, грн
+LOW_LIMIT = float(os.environ.get("LOW_PRICE_LIMIT") or 500)  # дешевле этого (при обычной наценке) —
+LOW_MARKUP = float(os.environ.get("LOW_MARKUP_PERCENT") or 65)  # — наценка выше, %
+ONLY_OE_PARTS = (os.environ.get("ONLY_OE_PARTS") or "1") == "1"  # запчасти и фильтры только оригинал
+PARTS_TOPS = {"Запчастини", "Фільтри"}
+OE_BRANDS = {"TOYOTA", "LEXUS", "VAG", "VW", "VOLKSWAGEN", "AUDI", "SKODA", "SEAT", "BMW", "MINI", "MERCEDES", "MERCEDES-BENZ",
+             "MB", "RENAULT", "DACIA", "NISSAN", "INFINITI", "HYUNDAI", "KIA", "HYUNDAI/KIA", "MOBIS", "FORD", "MOTORCRAFT",
+             "OPEL", "GM", "CHEVROLET", "PSA", "PEUGEOT", "CITROEN", "HONDA", "MAZDA", "MITSUBISHI", "SUBARU", "SUZUKI",
+             "VOLVO", "FIAT", "MOPAR", "LAND ROVER", "JAGUAR", "PORSCHE", "SSANGYONG", "CHERY", "GEELY", "ISUZU", "TESLA"}
+DEL_CAT = "900000002"  # группа «АСГ на видалення»: убранные из продажи, удалить на Проме разом
 MAX_OFFERS = int(os.environ.get("MAX_OFFERS") or 9000)  # лимит пакета Прома минус свои товары
 OUT = sys.argv[1] if len(sys.argv) > 1 else "out/prom.yml"
 PREV = sys.argv[2] if len(sys.argv) > 2 else ""  # прошлый фид, чтобы пропавшие товары стали «нет в наличии»
@@ -187,13 +196,16 @@ def fetch_images(ids):
     return pics
 
 
-def retail(cost, rrp):
-    price = max(cost * (1 + MARKUP / 100), cost + MIN_MARGIN)
+def retail(cost, rrp, markup=None):
+    markup = MARKUP if markup is None else markup
+    price = max(cost * (1 + markup / 100), cost + MIN_MARGIN)
     if rrp:
         price = max(price, rrp)
     price = math.ceil(price)
     if ROUND_TO_9 and price % 10 != 9:
         price = price - price % 10 + 9
+    if markup == MARKUP and price < LOW_LIMIT and LOW_MARKUP > MARKUP:
+        return retail(cost, rrp, LOW_MARKUP)
     return price
 
 
@@ -329,6 +341,26 @@ def main():
     all_ids = set(offers) | all_ids_nophoto
     check_pics([o["pics"][0] for o in list(offers.values())[:: max(1, len(offers) // 20)]][:20])
 
+    def top_of(cid):
+        seen_ = set()
+        while cid in cats and cats[cid][1] in cats and cid not in seen_:
+            seen_.add(cid)
+            cid = cats[cid][1]
+        return cats.get(cid, ("", ""))[0]
+
+    removed = {}
+    if ONLY_OE_PARTS:
+        for oid in list(offers):
+            o = offers[oid]
+            if top_of(o["cat"]) in PARTS_TOPS and o["brand"].upper().strip() not in OE_BRANDS:
+                removed[oid] = offers.pop(oid)
+        print(f"Аналоговые запчасти и фильтры убраны: {len(removed)}")
+    tops = {}
+    for o in offers.values():
+        t = top_of(o["cat"])
+        tops[t] = tops.get(t, 0) + 1
+    print("По группам:", sorted(tops.items(), key=lambda x: -x[1]))
+
     cheap = [oid for oid, o in offers.items() if o["price"] < MIN_PRICE]
     for oid in cheap:
         del offers[oid]
@@ -357,6 +389,12 @@ def main():
     stats["выставлено"] = sum(1 for o in offers.values() if o["qty"] > 0)
     stats["в фиде"] = len(offers) + len(kept)
     offers.update(kept)
+    # Убранные запчасти: в группу «АСГ на видалення», без наличия — чтобы на Проме удалить разом.
+    for oid, o in removed.items():
+        o["qty"] = 0
+        o["cat"] = DEL_CAT
+        offers[oid] = o
+    stats["на удаление"] = len(removed)
     write_yml(offers, cats)
     print("Итог:", ", ".join(f"{k}: {v}" for k, v in stats.items()), f", пропало у ASG: {gone}")
 
@@ -369,6 +407,7 @@ def write_yml(offers, cats):
         f.write("<name>Rovex Parts</name>\n<currencies><currency id=\"UAH\" rate=\"1\"/></currencies>\n<categories>\n")
         # Все группы ASG внутри одной главной группы «АСГ»: на Проме их легко найти и удалить разом.
         f.write(f'<category id="{ROOT_CAT}">АСГ</category>\n')
+        f.write(f'<category id="{DEL_CAT}">АСГ на видалення</category>\n')
         for cid, (name, parent) in cats.items():
             pid_ = parent if parent and parent in cats else ROOT_CAT
             f.write(f'<category id="{escape(cid)}" parentId="{escape(pid_)}">{escape(name)}</category>\n')
@@ -394,7 +433,7 @@ def write_yml(offers, cats):
 
             f.write(f"<name>{escape(name_ru)}</name>\n<name_ua>{escape(name_ua)}</name_ua>\n")
             f.write(f"<price>{o['price']}</price>\n<currencyId>UAH</currencyId>\n")
-            if o["cat"] in cats:
+            if o["cat"] in cats or o["cat"] == DEL_CAT:
                 f.write(f"<categoryId>{escape(o['cat'])}</categoryId>\n")
             for u in o["pics"]:
                 f.write(f"<picture>{escape(u)}</picture>\n")

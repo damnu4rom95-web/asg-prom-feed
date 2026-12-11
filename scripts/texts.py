@@ -21,6 +21,14 @@ _MAKE_RE = re.compile(r"\b(" + "|".join(re.escape(m) for m in sorted(set(_MAKES)
 _MAKE_NAME = {"MB": "MERCEDES", "VW": "VOLKSWAGEN"}
 
 
+def unpack(name):
+    """Упаковка: «4X4L» → «4L», «1Lx12» → «1L», «(x4)» убрать."""
+    c = re.sub(r"\b\d+\s*[xх]\s*(\d+(?:[.,]\d+)?\s*(?:L|Л|KG|КГ|ML|МЛ)\b)", r"\1", name or "", flags=re.I)
+    c = re.sub(r"(\d(?:L|KG|ML))\s*[xх]\s*\d+\b", r"\1", c, flags=re.I)
+    c = re.sub(r"\(\s*[xх]\s*\d+\s*\)|(?<=\s)[xх]\s*\d+(?=\s|$)", " ", c, flags=re.I)
+    return re.sub(r"\s+", " ", c).strip()
+
+
 def to_ru(text):
     """Пословный перевод укр → рус по словарю; неизвестные слова остаются как есть."""
     def rep(m):
@@ -42,7 +50,10 @@ def to_ru(text):
 
 def makes(desc):
     found = []
-    for m in _MAKE_RE.findall(desc or ""):
+    for mm in _MAKE_RE.finditer(desc or ""):
+        if re.match(r"[\s-]*(\d{3}|LL)", (desc or "")[mm.end():mm.end() + 5]):
+            continue  # допуск «VW 504.00», «MB 229.5», а не марка
+        m = mm.group(1)
         n = _MAKE_NAME.get(m.upper(), m.upper())
         if n not in found:
             found.append(n)
@@ -84,7 +95,7 @@ def oil_kind(lang, name):
 
 def title(lang, name, top=""):
     """Если в названии нет слов, что это за товар, ставим тип впереди: «Акумулятор 60 Ah/12V …», «Моторна олива Castrol …»."""
-    name = re.sub(r"\s+", " ", re.sub(r"\bNEW!*|!{2,}", " ", name or "")).strip()
+    name = unpack(re.sub(r"\bNEW!*|!{2,}", " ", name or ""))
     if kind(name):
         return name
     t = (oil_kind(lang, name) if top == "Мастильні матеріали" else "") or top_kind(lang, top, name)
@@ -114,21 +125,62 @@ def _p(s):
     return html.escape(s, quote=False)
 
 
+def _facts(lang, name, desc):
+    ua = lang == "ua"
+    up = (name or "").upper()
+    f = []
+    v = re.findall(r"\b(\d{1,2}W-?\d{2})\b", up)
+    if v:
+        f.append(("В'язкість" if ua else "Вязкость", v[0]))
+    m = re.search(r"\b(\d+(?:[.,]\d+)?)\s*(L|Л|KG|КГ|ML|МЛ)\b", up)
+    if m:
+        unit = {"L": "л", "Л": "л", "KG": "кг", "КГ": "кг", "ML": "мл", "МЛ": "мл"}[m.group(2)]
+        f.append(("Об'єм / вага" if ua else "Объем / вес", f"{m.group(1)} {unit}"))
+    m = re.search(r"(\d{2,3})\s*A[hч]", up)
+    if m:
+        f.append(("Ємність" if ua else "Емкость", f"{m.group(1)} А·год" if ua else f"{m.group(1)} А·ч"))
+        if "12V" in up:
+            f.append(("Напруга" if ua else "Напряжение", "12 В"))
+        p = re.search(r"\((0|1)\)", name)
+        if p:
+            f.append(("Полярність" if ua else "Полярность",
+                      ("зворотна (+ справа)" if p.group(1) == "0" else "пряма (+ зліва)") if ua else
+                      ("обратная (+ справа)" if p.group(1) == "0" else "прямая (+ слева)")))
+    specs = re.findall(r"\b(?:API|ACEA|ILSAC|JASO)[\s-]?[A-Z0-9][\w./-]{0,8}", desc or "")
+    if specs:
+        f.append(("Специфікації" if ua else "Спецификации", ", ".join(dict.fromkeys(x.strip(" ,.") for x in specs[:6]))))
+    mk = makes(desc)
+    if mk:
+        f.append(("Марки авто" if ua else "Марки авто", ", ".join(mk)))
+    return f
+
+
 def description(lang, name, brand, article, cat, desc, top=""):
     ua = lang == "ua"
     t = kind(name) or top_kind(lang, top, "") or ""
-    rows = [("Тип товару" if ua else "Тип товара", t[:1].upper() + t[1:]), ("Бренд", brand), ("Артикул", article),
-            ("Група" if ua else "Группа", cat)]
-    out = [f"<p><b>{_p(name)}</b></p><ul>"]
-    out += [f"<li>{k}: {_p(v)}</li>" for k, v in rows if v]
-    out.append("</ul>")
-    if desc:
+    tcap = t[:1].upper() + t[1:]
+    rows = [("Тип товару" if ua else "Тип товара", tcap), ("Бренд", brand), ("Артикул", article)]
+    rows += _facts(lang, name, desc)
+    intro = (f"<p><b>{_p(name)}</b> — {_p(t.lower() or 'товар')} від бренду <b>{_p(brand)}</b>. "
+             f"Товар у наявності на складі в Одесі, ціна та наявність оновлюються щодня.</p>") if ua else \
+            (f"<p><b>{_p(name)}</b> — {_p(t.lower() or 'товар')} от бренда <b>{_p(brand)}</b>. "
+             f"Товар в наличии на складе в Одессе, цена и наличие обновляются ежедневно.</p>")
+    out = [f"<h2>{_p(name)}</h2>", intro, "<h3>" + ("Характеристики" if ua else "Характеристики") + "</h3>",
+           "<table><tbody>"]
+    out += [f"<tr><td><b>{k}</b></td><td>{_p(v)}</td></tr>" for k, v in rows if v]
+    out.append("</tbody></table>")
+    if desc and desc.strip() not in ("#", "-"):
         body = desc if ua else to_ru(desc)
-        title = "Застосування та характеристики" if ua else "Применение и характеристики"
-        out.append(f"<p>{title}:<br>{_p(body).replace(chr(10), '<br>')}</p>")
-    out.append("<p>Наявність і ціна оновлюються щодня. Перед покупкою перевірте артикул або напишіть нам, підберемо по VIN.</p>"
-               if ua else
-               "<p>Наличие и цена обновляются ежедневно. Перед покупкой проверьте артикул или напишите нам, подберём по VIN.</p>")
+        out.append("<h3>" + ("Опис та застосування" if ua else "Описание и применение") + "</h3>")
+        out.append(f"<p>{_p(body.strip()).replace(chr(10), '<br>')}</p>")
+    out.append("<h3>" + ("Чому варто купити у нас" if ua else "Почему стоит купить у нас") + "</h3><ul>")
+    pts = (["Актуальна наявність на складі в Одесі", "Допоможемо підібрати по VIN-коду або артикулу",
+            "Швидка відправка по всій Україні", "Перед замовленням звірте артикул — так ви точно отримаєте потрібну деталь"]
+           if ua else
+           ["Актуальное наличие на складе в Одессе", "Поможем подобрать по VIN-коду или артикулу",
+            "Быстрая отправка по всей Украине", "Перед заказом сверьте артикул — так вы точно получите нужную деталь"])
+    out += [f"<li>{x}</li>" for x in pts]
+    out.append("</ul>")
     return "".join(out)
 
 
@@ -207,7 +259,7 @@ def keywords(lang, name, brand, article, cat, desc, top=""):
         if brand and w.lower().count(brand.lower().split()[0]) > 1:
             continue  # «Elring Elring …» не нужно
         seen.add(w.lower())
-        if len(out) >= 20 or len(", ".join(out + [w])) > 1000:
+        if len(out) >= 30 or len(", ".join(out + [w])) > 1000:
             break
         out.append(w)
     return ", ".join(out)
