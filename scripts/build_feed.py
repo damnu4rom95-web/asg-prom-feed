@@ -402,7 +402,7 @@ def write_yml(offers, cats):
             d_ua = texts.description("ua", name_ua, *args)
             f.write(f"<description><![CDATA[{d_ru.replace(']]>', '')}]]></description>\n")
             f.write(f"<description_ua><![CDATA[{d_ua.replace(']]>', '')}]]></description_ua>\n")
-            f.write(f"<keywords>{escape(texts.keywords('ru', name_ru, o['brand'], o['article'], texts.to_ru(cat_name), o['desc']))}</keywords>\n")
+            f.write(f"<keywords>{escape(texts.keywords('ru', name_ru, o['brand'], o['article'], texts.to_ru(cat_name), texts.to_ru(o['desc'])))}</keywords>\n")
             f.write(f"<keywords_ua>{escape(texts.keywords('ua', name_ua, *args))}</keywords_ua>\n")
             f.write("</offer>\n")
         f.write("</offers>\n</shop>\n</yml_catalog>\n")

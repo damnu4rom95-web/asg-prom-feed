@@ -77,26 +77,58 @@ def kind(name):
 
 
 def keywords(lang, name, brand, article, cat, desc):
+    """Теги только из того, что есть в названии товара (+ марки авто из применяемости)."""
     ua = lang == "ua"
-    cat = (cat or "").strip()
-    c = (kind(name) or cat).lower()
+    name = re.sub(r"\s+", " ", name or "").strip()
+    k = kind(name).lower()
+    # упаковка: «4X4L» → «4L», «1Lx12» → «1L», «(x4)» и «x4» убираем
+    clean = re.sub(r"\b\d+\s*[xх]\s*(\d+(?:[.,]\d+)?\s*(?:L|Л|KG|КГ|ML|МЛ)\b)", r"\1", name, flags=re.I)
+    clean = re.sub(r"(\d(?:L|KG|ML))\s*[xх]\s*\d+\b", r"\1", clean, flags=re.I)
+    clean = re.sub(r"\(?\s*[xх]\s*\d+\s*\)?(?=\s|$)|[()\[\]!]|\bNEW\b", " ", clean, flags=re.I)
+    clean = re.sub(r"\s+", " ", clean).strip(" -,")
     art2 = re.sub(r"[\s\-./]", "", article or "")
-    words = [article, art2, brand, f"{brand} {article}", f"{brand} {art2}", c, f"{c} {brand}", f"{c} {article}", cat.lower(),
-             (f"купити {c}" if ua else f"купить {c}"), (f"{c} ціна" if ua else f"{c} цена"),
-             (f"{c} Одеса" if ua else f"{c} Одесса"), (f"{brand} купити" if ua else f"{brand} купить"),
-             (f"запчастини {brand}" if ua else f"запчасти {brand}")]
+    visc = re.findall(r"\b\d{1,2}W-?\d{2}\b", name, re.I)
+    words = [clean, name, article, art2, f"{brand} {article}", brand, k, f"{k} {brand}"]
+    # Название без артикула и куски названия: «VipOil Classic 10W-40», «Classic 10W-40 5L»…
+    toks = [t for t in clean.split() if t.upper() != (article or "").upper() and t != "-"]
+    bare = " ".join(toks)
+    words.append(bare)
+    for n in (2, 3, 4):
+        if len(toks) > n:
+            words += [" ".join(toks[:n]), " ".join(toks[-n:])]
+    for v in visc:
+        words += [v.upper(), f"{brand} {v.upper()}"]
+        if k:
+            words.append(f"{k} {v.upper()}")
     for mk in makes(desc):
-        words += [f"{c} {mk}", (f"{c} для {mk}" if ua else f"{c} для {mk}")]
-    short = re.sub(r"\s+", " ", re.sub(r"[()\[\]!]", " ", name or "")).strip()[:80]
-    words.append(short)
-    words += (["автозапчастини", "автотовари Одеса"] if ua else ["автозапчасти", "автотовары Одесса"])
+        if k:
+            words.append(f"{k} {mk}")
+    # Из описания: что это за товар («Олива моторна», «Мастило пластичне»), допуски (API SP, ACEA C3, VW 504.00)
+    d = desc or ""
+    dk = kind(d.split("\n")[0]).lower() if d else ""
+    if dk and len(dk) <= 40 and dk != k:
+        words += [dk, f"{dk} {brand}"] + [f"{dk} {v.upper()}" for v in visc[:1]]
+    for sp in re.findall(r"\b(?:API|ACEA|ILSAC|VW|MB|BMW LL|DEXOS|JASO)[\s-]?[A-Z0-9][\w./-]{0,10}", d)[:4]:
+        words += [sp.strip(" ,."), f"{brand} {sp.strip(' ,.')}"]
+    if visc:
+        oil = "олива" if ua else "масло"
+        words += [f"{oil} {visc[0].upper()}", f"{oil} {brand} {visc[0].upper()}"]
+    what = k or bare
+    if what:
+        words += [(f"купити {what}" if ua else f"купить {what}"), (f"{what} ціна" if ua else f"{what} цена")]
+    if k:
+        words += [(f"купити {k} {brand}" if ua else f"купить {k} {brand}"), (f"{k} {brand} ціна" if ua else f"{k} {brand} цена")]
+    # добивка до 10+ тегов теми же словами из названия
+    words += [f"{brand} {bare}", f"{bare} {brand}", f"{art2} {brand}", (f"купити {brand} {article}" if ua else f"купить {brand} {article}"),
+              (f"{brand} {article} ціна" if ua else f"{brand} {article} цена"), (f"{brand} {bare} ціна" if ua else f"{brand} {bare} цена"),
+              (f"купити {brand}" if ua else f"купить {brand}")]
     out, seen = [], set()
     for w in words:
         w = re.sub(r"\s+", " ", (w or "").replace(",", " ")).strip()
         if len(w) < 2 or w.lower() in seen:
             continue
         seen.add(w.lower())
-        if len(", ".join(out + [w])) > 1000:
+        if len(out) >= 20 or len(", ".join(out + [w])) > 1000:
             break
         out.append(w)
     return ", ".join(out)
