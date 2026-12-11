@@ -30,6 +30,8 @@ MIN_MARGIN = float(os.environ.get("MIN_MARGIN") or 50)
 MIN_STOCK = int(os.environ.get("MIN_STOCK") or 1)
 RESERVE = int(os.environ.get("STOCK_RESERVE") or 0)
 ROUND_TO_9 = (os.environ.get("ROUND_TO_9") or "1") == "1"
+MIN_PRICE = float(os.environ.get("MIN_PRICE") or 500)  # цена на Проме (с наценкой) не ниже, грн
+MAX_OFFERS = int(os.environ.get("MAX_OFFERS") or 9000)  # лимит пакета Прома минус свои товары
 OUT = sys.argv[1] if len(sys.argv) > 1 else "out/prom.yml"
 PREV = sys.argv[2] if len(sys.argv) > 2 else ""  # прошлый фид, чтобы пропавшие товары стали «нет в наличии»
 PREFIX = "ASG-"
@@ -306,6 +308,7 @@ def main():
             stats["выставлено"] += 1
 
     pics = fetch_images([o["pid"] for o in offers.values() if o["pid"]])
+    all_ids_nophoto = set(offers)
     no_photo = 0
     for oid in list(offers):
         o = offers[oid]
@@ -319,21 +322,37 @@ def main():
             del offers[oid]
             no_photo += 1
     print(f"Без фото, не попали в фид: {no_photo}")
+    all_ids = set(offers) | all_ids_nophoto
     check_pics([o["pics"][0] for o in list(offers.values())[:: max(1, len(offers) // 20)]][:20])
 
+    cheap = [oid for oid, o in offers.items() if o["price"] < MIN_PRICE]
+    for oid in cheap:
+        del offers[oid]
+    print(f"Дешевле {MIN_PRICE:.0f} грн, не попали в фид: {len(cheap)}")
+
     # Товары из прошлого фида, которых ASG больше не отдаёт: оставляем «нет в наличии».
-    gone = 0
+    gone, kept = 0, {}
     if PREV and os.path.exists(PREV):
         try:
             for off in ET.parse(PREV).getroot().iter("offer"):
                 oid = off.get("id", "")
                 # Без фото такой товар на Пром не попадал, держать его в фиде незачем.
-                if oid.startswith(PREFIX) and oid not in offers and off.find("picture") is not None:
-                    offers[oid] = {"keep": off}
+                # Только то, что ASG перестал отдавать совсем (не отсечённое ценой/фото): ставим «нет в наличии».
+                if oid.startswith(PREFIX) and oid not in all_ids and off.find("picture") is not None:
+                    kept[oid] = {"keep": off}
                     gone += 1
         except ET.ParseError:
             print("Прошлый фид не читается, пропускаю")
 
+    # Потолок по лимиту Прома: пропавшие уже висят на Проме и занимают место, остальное — самые дорогие.
+    room = max(MAX_OFFERS - len(kept), 0)
+    if len(offers) > room:
+        top = sorted(offers.items(), key=lambda x: -x[1]["price"])[:room]
+        print(f"Лимит {MAX_OFFERS}: отрезано самых дешёвых {len(offers) - room}")
+        offers = dict(top)
+    stats["выставлено"] = sum(1 for o in offers.values() if o["qty"] > 0)
+    stats["в фиде"] = len(offers) + len(kept)
+    offers.update(kept)
     write_yml(offers, cats)
     print("Итог:", ", ".join(f"{k}: {v}" for k, v in stats.items()), f", пропало у ASG: {gone}")
 

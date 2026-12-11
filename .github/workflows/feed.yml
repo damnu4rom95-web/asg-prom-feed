@@ -52,6 +52,8 @@ jobs:
           MIN_STOCK: ${{ vars.MIN_STOCK }}
           STOCK_RESERVE: ${{ vars.STOCK_RESERVE }}
           ROUND_TO_9: ${{ vars.ROUND_TO_9 }}
+          MIN_PRICE: ${{ vars.MIN_PRICE }}
+          MAX_OFFERS: ${{ vars.MAX_OFFERS }}
         run: python scripts/build_feed.py out/prom.yml prev.yml
 
       - name: Опубликовать в ветку feed
