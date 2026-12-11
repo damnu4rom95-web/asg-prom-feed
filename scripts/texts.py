@@ -138,6 +138,8 @@ def keywords(lang, name, brand, article, cat, desc):
         w = re.sub(r"\s+", " ", (w or "").replace(",", " ")).strip()
         if len(w) < 2 or w.lower() in seen:
             continue
+        if brand and w.lower().count(brand.lower().split()[0]) > 1:
+            continue  # «Elring Elring …» не нужно
         seen.add(w.lower())
         if len(out) >= 20 or len(", ".join(out + [w])) > 1000:
             break
