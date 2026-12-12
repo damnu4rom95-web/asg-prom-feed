@@ -66,6 +66,14 @@ def cut(t, n=2500):
     return t[: i + 1] if i > n // 2 else t
 
 
+_BOX = re.compile(r"\s*[(\[]?\s*\d+\s*шт\.?\s*/\s*(?:ящ|уп|кор|пач)[а-яіїє]*\.?\s*[)\]]?", re.I)
+
+
+def no_box(name):
+    """Продаём поштучно (Андрей 12.12): «(18шт./ящ.)» из названия убираем."""
+    return re.sub(r"\s{2,}", " ", _BOX.sub("", name or "")).strip(" -,")
+
+
 def retail(cost):
     price = cost * (1 + MARKUP / 100)
     price = math.ceil(price)
@@ -216,7 +224,7 @@ def main():
         offers[oid] = {
             "article": article, "brand": clean_brand(text(off, "vendor", "brand")), "cat": cat, "top": top,
             "price": retail(cost), "qty": max(qty, 0), "pics": pics, "params": params,
-            "name_ua": texts.unpack(name_ua), "name_ru": texts.unpack(name_ru), "desc_ua": desc_ua, "desc_ru": desc_ru,
+            "name_ua": no_box(texts.unpack(name_ua)), "name_ru": no_box(texts.unpack(name_ru)), "desc_ua": desc_ua, "desc_ru": desc_ru,
         }
     report = [f"Теги товара в выгрузке Romax: {sorted(fields)}",
               "Разделы Romax (с ценой, всего): " + ", ".join(f"{k} {v}" for k, v in sorted(tops.items(), key=lambda x: -x[1]))]
