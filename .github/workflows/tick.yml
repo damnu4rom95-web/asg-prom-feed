@@ -1,0 +1,31 @@
+name: Автозапуск всех фидов (внешний таймер)
+
+# GitHub у этого репозитория не запускает schedule, поэтому раз в 4 часа
+# внешний таймер cron-job.org дёргает этот workflow через API,
+# а он запускает сборку всех фидов. Общий фид (combine) собирается после них сам.
+on:
+  workflow_dispatch:
+  repository_dispatch:
+    types: [tick]
+
+permissions:
+  actions: write
+
+concurrency: tick
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Запустить сборку фидов
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for wf in feed.yml romax.yml bm.yml; do
+            for try in 1 2 3; do
+              if gh api -X POST "repos/${{ github.repository }}/actions/workflows/$wf/dispatches" -f ref=main; then
+                echo "Запущен $wf"; break
+              fi
+              echo "Повтор $wf ($try)"; sleep 15
+            done
+          done
