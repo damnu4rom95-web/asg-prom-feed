@@ -389,6 +389,10 @@ def main():
                 # Только то, что ASG перестал отдавать совсем (не отсечённое ценой/фото): ставим «нет в наличии».
                 if (oid.startswith(PREFIX) and oid not in all_ids and off.find("picture") is not None
                         and off.findtext("categoryId") != DEL_CAT):  # удалённые с Прома не возвращаем
+                    for tag in ("name", "name_ua", "description", "description_ua", "keywords", "keywords_ua"):
+                        el = off.find(tag)
+                        if el is not None and el.text:
+                            el.text = texts.nobox(el.text)
                     kept[oid] = {"keep": off}
                     gone += 1
         except ET.ParseError:
@@ -454,6 +458,7 @@ def write_yml(offers, cats):
             while cats.get(top_id, ("", ""))[1] in cats:
                 top_id = cats[top_id][1]
             top = cats.get(top_id, ("", ""))[0]
+            o["name"], o["desc"] = texts.nobox(o["name"]), texts.nobox(o["desc"] or "")
             name_ua = texts.title("ua", o["name"], top)
             name_ru = texts.title("ru", texts.to_ru(o["name"]), top)
 
