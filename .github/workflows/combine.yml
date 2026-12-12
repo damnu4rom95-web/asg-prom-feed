@@ -1,0 +1,42 @@
+name: Общий фид для Prom (ASG + Romax)
+
+# Пром в автообновлении держит одну ссылку, поэтому склеиваем всех поставщиков в один файл.
+# Пересобирается сам после каждой сборки фида ASG или Romax.
+on:
+  workflow_run:
+    workflows: ["Фид ASG для Prom", "Фид Romax для Prom"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: feed-all
+
+jobs:
+  combine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Взять фиды поставщиков
+        run: |
+          git fetch -q origin feed && git show FETCH_HEAD:prom.yml > prom.yml || true
+          git fetch -q origin feed-romax && git show FETCH_HEAD:romax.yml > romax.yml || true
+
+      - name: Склеить
+        run: mkdir -p out && python scripts/combine_feeds.py out/all.yml prom.yml romax.yml
+
+      - name: Опубликовать в ветку feed-all
+        run: |
+          cd out
+          git init -q -b feed-all
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add all.yml
+          git commit -q -m "Общий фид на $(TZ=Europe/Kiev date '+%F %H:%M')"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed-all
