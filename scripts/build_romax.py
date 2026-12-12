@@ -1,5 +1,6 @@
 """Берёт XML-выгрузку Romax (кабинет b2b.romaxgroup.com.ua → «XML вивантаження», цена «ваша ціна +0%»)
 и собирает YML-фид для автоимпорта Prom.ua по тем же правилам, что и ASG.
+Готовый фид для Прома: https://raw.githubusercontent.com/damnu4rom95-web/asg-prom-feed/feed-romax/romax.yml
 
 Секрет (Settings → Secrets and variables → Actions → Secrets):
   ROMAX_XML_URL — ссылка на выгрузку из кабинета Romax (в ней закупочные цены, поэтому только в секретах).
