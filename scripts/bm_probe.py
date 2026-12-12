@@ -9,6 +9,7 @@ import json
 import os
 import sys
 import traceback
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bm_api as bm  # noqa: E402
@@ -82,7 +83,7 @@ def main():
         base["currency"] = uah
     price = step("prices/list", lambda: bm.post("/prices/list", base, timeout=900)) or []
     save("price.json", price)
-    nodisc = step("prices/list no_discounts", lambda: bm.post("/prices/list", dict(base, no_discounts=True), timeout=900)) or []
+    nodisc = [] if os.environ.get("SKIP_NODISC") else step("prices/list no_discounts", lambda: bm.post("/prices/list", dict(base, no_discounts=True), timeout=900)) or []
     save("price_nodisc.json", nodisc)
     if not isinstance(price, list):
         log("Прайс не список:", str(price)[:300])
@@ -121,7 +122,7 @@ def main():
         log(f"  {b}: {n} | {r[len(r)//2]:.0%}")
 
     # фото по всему каталогу
-    ph = step("photos_link", lambda: bm.post("/lists/photos_link", {}, raw=True, timeout=900))
+    ph = None if os.environ.get("SKIP_PHOTOS") else step("photos_link", lambda: bm.post("/lists/photos_link", {}, raw=True, timeout=900))
     if ph:
         txt = ph.decode("utf-8-sig", "replace")
         save("photos.csv", txt)
@@ -137,9 +138,23 @@ def main():
         save(f"product_{u}.json", d or {})
         if d:
             log("Поля карточки:", list((d.get("product") or {}).keys()))
+    # путь категории для каждого узла: одна карточка на узел
+    first = {}
+    for it in price:
+        first.setdefault(it.get("node"), it.get("uuid"))
+    paths = {}
+    for node, u in first.items():
+        d = step("node", lambda: bm.get(f"/product/{u}?output_field=all", timeout=60))
+        paths[node] = ((d or {}).get("product") or {}).get("nodes") or ""
+    save("nodes.json", paths)
+    log("Узлов категорий:", len(paths), "| без пути:", sum(1 for v in paths.values() if not v))
+    tops = collections.Counter()
+    for it in price:
+        tops[(paths.get(it.get("node")) or "?").split("/")[0]] += 1
+    log("Верхние категории:", dict(tops.most_common()))
     if bc:
-        top = bc.most_common(1)[0][0]
-        pr = step("prom", lambda: bm.post(f"/prices/prom/{top}", {}, raw=True, timeout=600))
+        top = "BMW" if "BMW" in bc else bc.most_common(1)[0][0]
+        pr = step("prom", lambda: bm.post("/prices/prom/" + urllib.parse.quote(top), {}, raw=True, timeout=600))
         if pr:
             t = pr.decode("utf-8-sig", "replace")
             save("prom_sample.csv", t)
