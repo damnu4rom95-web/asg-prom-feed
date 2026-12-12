@@ -29,7 +29,7 @@ API = "https://api-online.asg.ua/api"
 LOGIN = os.environ.get("ASG_LOGIN", "").strip()
 PASSWORD = os.environ.get("ASG_PASSWORD", "")
 SALT = os.environ.get("ASG_SALT", "")
-MARKUP = float(os.environ.get("MARKUP_PERCENT") or 50)
+MARKUP = float(os.environ.get("MARKUP_PERCENT") or 40)  # Андрей 12.12: +40% на всё
 MIN_MARGIN = float(os.environ.get("MIN_MARGIN") or 0)
 MIN_STOCK = int(os.environ.get("MIN_STOCK") or 1)
 RESERVE = int(os.environ.get("STOCK_RESERVE") or 0)
@@ -210,7 +210,7 @@ BRAND_ALIAS = {"G-PARD": "GPARD"}
 
 
 def retail(cost, rrp, markup=None):
-    # Правило Андрея (12.12): 50% на все позиции; ступень LOW_* выключена (LOW_PRICE_LIMIT=0)
+    # Правило Андрея (12.12): 40% на все позиции; ступень LOW_* выключена (LOW_PRICE_LIMIT=0)
     if markup is None:
         markup = LOW_MARKUP if cost < LOW_LIMIT else MARKUP
     price = max(cost * (1 + markup / 100), cost + MIN_MARGIN)
