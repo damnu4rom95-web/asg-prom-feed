@@ -42,6 +42,12 @@ BRAND_ALIAS = {}  # бренды, которые Пром пишет по-дру
 
 
 _RU_UA = {}
+# Свой словарь рус → укр по словам из названий Romax (data/ru_ua_romax.txt) главнее обратного словаря ASG
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "ru_ua_romax.txt"), encoding="utf-8") as _f:
+    for _line in _f:
+        if "=" in _line:
+            _k, _v = _line.rstrip("\n").split("=", 1)
+            _RU_UA[_k.strip().lower()] = _v.strip()
 for _ua, _ru in texts._DICT.items():
     if _ru and " " not in _ru:
         _RU_UA.setdefault(_ru.lower(), _ua)
@@ -216,10 +222,10 @@ def main():
         params = []
         for p in off.findall("param"):
             k, v = (p.get("name") or "").strip(), (p.text or "").strip()
-            if k and v and k not in ("Код запчасти", "Производитель"):
+            if k and v and k not in ("Код запчасти", "Производитель", "Бренд"):
                 params.append((k, v + (f" {p.get('unit')}" if p.get("unit") else "")))
         # У Romax в выгрузке для Прома название и описание бывают только на одном языке: второй переводим по словарю
-        name_ru, name_ua = text(off, "name"), text(off, "name_ua")
+        name_ru, name_ua = texts.to_ru(text(off, "name")), text(off, "name_ua")  # у Romax в рус. названиях бывают укр. слова
         if not name_ua or name_ua == name_ru:
             name_ua = to_ua(name_ru)
         desc_ru, desc_ua = cut(strip_html(text(off, "description"))), cut(strip_html(text(off, "description_ua")))
