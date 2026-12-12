@@ -1,6 +1,7 @@
 """Клиент API BM Parts (https://developer.bm.parts). Токен — секрет BMPARTS_TOKEN."""
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -57,9 +58,11 @@ def photo_url(raw_path, size="1920x1920"):
     """photo\\o\\p\\x.jpeg → https://cdn.bm.parts/photos/1920x1920/o/p/x.jpeg"""
     if not raw_path:
         return ""
-    p = raw_path.replace("\\\\", "/").replace("\\", "/").lstrip("/")
-    if p.startswith("http"):
-        return p
+    p = raw_path.strip().replace("\\\\", "/").replace("\\", "/")
+    p = re.sub(r"^https?://cdn\.bm\.parts/", "", p).lstrip("/")
+    if p.startswith("photos/"):
+        return "https://cdn.bm.parts/" + p
     if p.startswith("photo/"):
         p = p[len("photo/"):]
+    # Оригиналы бывают по 4000 px и тяжёлые: берём 1920 (Пром не берёт фото больше 10 МБ)
     return f"https://cdn.bm.parts/photos/{size}/{p}"
