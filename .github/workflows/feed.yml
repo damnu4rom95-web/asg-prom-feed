@@ -3,12 +3,12 @@ name: Фид ASG для Prom
 on:
   schedule:
     # 03:00 UTC = 05:00 по Киеву зимой (06:00 летом): основной запуск
-    - cron: '0 3 * * *'
+    - cron: '17 3 * * *'
     # Повторы утром (07:00, 09:00, 11:00 по Киеву), если основной не прошёл.
     # Если фид уже свежий (моложе 12 ч), повтор ничего не делает.
-    - cron: '0 5 * * *'
-    - cron: '0 7 * * *'
-    - cron: '0 9 * * *'
+    - cron: '23 5 * * *'
+    - cron: '37 7 * * *'
+    - cron: '47 9 * * *'
   workflow_dispatch:
 
 permissions:
@@ -26,7 +26,7 @@ jobs:
         id: fresh
         run: |
           s="${{ github.event.schedule }}"
-          if [ -n "$s" ] && [ "$s" != "0 3 * * *" ] && git fetch -q origin feed 2>/dev/null; then
+          if [ -n "$s" ] && [ "$s" != "17 3 * * *" ] && git fetch -q origin feed 2>/dev/null; then
             age=$(( $(date +%s) - $(git log -1 --format=%ct FETCH_HEAD) ))
             msg=$(git log -1 --format=%s FETCH_HEAD)
             if [ "$age" -lt 43200 ] && [[ "$msg" != *"снято"* ]]; then echo "skip=1" >> "$GITHUB_OUTPUT"; echo "Фид свежий, повтор не нужен"; fi
