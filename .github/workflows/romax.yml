@@ -1,0 +1,67 @@
+name: Фид Romax для Prom
+
+on:
+  schedule:
+    # Каждые 4 часа: 00:41, 04:41, 08:41, 12:41, 16:41, 20:41 по Киеву (зимой)
+    - cron: '41 2,6,10,14,18,22 * * *'
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-wslba9]
+    paths: ['scripts/build_romax.py', 'scripts/texts.py', '.github/workflows/romax.yml']
+
+permissions:
+  contents: write
+
+concurrency: feed-romax
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Прошлый фид Romax и текущий фид ASG
+        run: |
+          git fetch -q origin feed-romax && git show FETCH_HEAD:romax.yml > prev.yml || true
+          git fetch -q origin feed && git show FETCH_HEAD:prom.yml > asg.yml || true
+
+      - name: Собрать фид
+        env:
+          ROMAX_XML_URL: ${{ secrets.ROMAX_XML_URL }}
+          ROMAX_SECTIONS: ${{ vars.ROMAX_SECTIONS }}
+          PROM_LIMIT: ${{ vars.PROM_LIMIT }}
+          PROM_OWN: ${{ vars.PROM_OWN }}
+        run: python scripts/build_romax.py out/romax.yml prev.yml asg.yml
+
+      - name: Опубликовать в ветку feed-romax
+        run: |
+          cd out
+          git init -q -b feed-romax
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add romax.yml
+          git commit -q -m "Фид Romax на $(TZ=Europe/Kiev date '+%F %H:%M')"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed-romax
+
+      # Romax не отдаёт выгрузку, а фиду больше 30 часов: снимаем все товары Romax с наличия.
+      - name: Старый фид, снять с наличия
+        if: failure()
+        run: |
+          git fetch -q origin feed-romax || exit 0
+          age=$(( $(date +%s) - $(git log -1 --format=%ct FETCH_HEAD) ))
+          echo "Возраст фида: $((age/3600)) ч"
+          [ "$age" -gt 108000 ] || exit 0
+          mkdir -p stale && git show FETCH_HEAD:romax.yml > stale/romax.yml
+          sed -i -e 's/available="true"/available="false"/g' \
+                 -e 's#<quantity_in_stock>[0-9]*</quantity_in_stock>#<quantity_in_stock>0</quantity_in_stock>#g' stale/romax.yml
+          cd stale
+          git init -q -b feed-romax
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add romax.yml
+          git commit -q -m "Romax не отвечает больше 30 ч: всё снято с наличия"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed-romax

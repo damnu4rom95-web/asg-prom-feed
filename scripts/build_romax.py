@@ -1,0 +1,277 @@
+"""Берёт XML-выгрузку Romax (кабинет b2b.romaxgroup.com.ua → «XML вивантаження», цена «ваша ціна +0%»)
+и собирает YML-фид для автоимпорта Prom.ua по тем же правилам, что и ASG.
+
+Секрет (Settings → Secrets and variables → Actions → Secrets):
+  ROMAX_XML_URL — ссылка на выгрузку из кабинета Romax (в ней закупочные цены, поэтому только в секретах).
+Переменные (там же → Variables), все необязательные:
+  ROMAX_SECTIONS  главные разделы Romax через запятую (по умолчанию все)
+  PROM_LIMIT      лимит товаров пакета Прома (по умолчанию 10000)
+  PROM_OWN        своих товаров на Проме + запас (по умолчанию 600)
+"""
+import math
+import os
+import re
+import sys
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone, timedelta
+from xml.sax.saxutils import escape
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import texts  # noqa: E402
+
+URL = os.environ.get("ROMAX_XML_URL", "").strip()
+# Наценка для всех поставщиков (Андрей, 12.12.2026): закупка до 500 грн → +65%, от 500 грн → +35%, цена до …9
+LOW_LIMIT = float(os.environ.get("LOW_COST_LIMIT") or 500)
+LOW_MARKUP = float(os.environ.get("LOW_MARKUP_PERCENT") or 65)
+MARKUP = float(os.environ.get("MARKUP_PERCENT") or 35)
+SECTIONS = {s.strip().lower() for s in (os.environ.get("ROMAX_SECTIONS") or "").split(",") if s.strip()}
+PROM_LIMIT = int(os.environ.get("PROM_LIMIT") or 10000)
+PROM_OWN = int(os.environ.get("PROM_OWN") or 600)  # 449 своих товаров + запас
+OUT = sys.argv[1] if len(sys.argv) > 1 else "out/romax.yml"
+PREV = sys.argv[2] if len(sys.argv) > 2 else ""  # прошлый фид Romax: пропавшие товары → «нет в наличии»
+ASG = sys.argv[3] if len(sys.argv) > 3 else ""  # текущий фид ASG: сколько места он занимает на Проме
+PREFIX = "ROMAX-"
+ROOT_CAT = "910000000"  # главная группа «Ромакс» на Проме
+CAT_BASE = 910000000  # id групп Romax сдвинуты, чтобы не пересечься с группами ASG
+BRAND_ALIAS = {}  # бренды, которые Пром пишет по-другому: {"НАПИСАНИЕ ROMAX": "как на Проме"}
+
+
+def retail(cost):
+    price = cost * (1 + (LOW_MARKUP if cost < LOW_LIMIT else MARKUP) / 100)
+    price = math.ceil(price)
+    if price % 10 != 9:
+        price = price - price % 10 + 9
+    return price
+
+
+def num(v):
+    try:
+        return float(str(v).replace(",", ".").replace(" ", "").replace("\xa0", ""))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def clean_brand(b):
+    b = re.sub(r"\s+", " ", b or "").strip()
+    return BRAND_ALIAS.get(b.upper(), b)
+
+
+def download():
+    if not URL:
+        sys.exit("Не задан секрет ROMAX_XML_URL")
+    last = None
+    for i in range(5):
+        try:
+            req = urllib.request.Request(URL, headers={"User-Agent": "Mozilla/5.0 (feed-builder)"})
+            with urllib.request.urlopen(req, timeout=300) as r:
+                data = r.read()
+            if b"<offer" not in data:
+                raise ValueError("в выгрузке нет товаров")
+            return data
+        except Exception as e:  # noqa: BLE001
+            last = e
+            print(f"Romax не отдал выгрузку ({e}), повтор через {30 * (i + 1)} с")
+            time.sleep(30 * (i + 1))
+    sys.exit(f"Выгрузка Romax недоступна: {last}")
+
+
+def text(el, *tags):
+    for t in tags:
+        v = el.findtext(t)
+        if v and v.strip():
+            return v.strip()
+    return ""
+
+
+def strip_html(s):
+    s = re.sub(r"<br\s*/?>|</p>|</li>", "\n", s or "", flags=re.I)
+    s = re.sub(r"<[^>]+>", " ", s)
+    s = re.sub(r"[ \t\xa0]+", " ", s)
+    return re.sub(r"\n\s*\n+", "\n", s).strip()
+
+
+def prom_count(path):
+    """Сколько товаров в фиде (ASG): они занимают место в пакете Прома."""
+    if not path or not os.path.exists(path):
+        return 0
+    try:
+        return sum(1 for _ in ET.parse(path).getroot().iter("offer"))
+    except ET.ParseError:
+        return 0
+
+
+def description(lang, name, brand, article, params, desc):
+    ua = lang == "ua"
+    if not ua:
+        params = [(texts.to_ru(k), texts.to_ru(v)) for k, v in params]
+    rows = [("Бренд", brand), ("Артикул", article)] + params[:25]
+    out = [f"<h2>{escape(name)}</h2>"]
+    if desc:
+        out.append("<p>" + escape(desc).replace("\n", "<br>") + "</p>")
+    out.append("<h3>Характеристики</h3><table><tbody>")
+    out += [f"<tr><td><b>{escape(k)}</b></td><td>{escape(v)}</td></tr>" for k, v in rows if k and v]
+    out.append("</tbody></table>")
+    out.append("<h3>" + ("Чому варто купити у нас" if ua else "Почему стоит купить у нас") + "</h3><ul>")
+    pts = (["Товар від перевіреного постачальника", "Актуальні ціна та наявність, оновлення кожні 4 години",
+            "Швидка відправка по всій Україні", "Допоможемо з вибором — пишіть або телефонуйте"]
+           if ua else
+           ["Товар от проверенного поставщика", "Актуальные цена и наличие, обновление каждые 4 часа",
+            "Быстрая отправка по всей Украине", "Поможем с выбором — пишите или звоните"])
+    out += [f"<li>{x}</li>" for x in pts]
+    out.append("</ul>")
+    return "".join(out)
+
+
+def main():
+    root = ET.fromstring(download())
+    cats = {}  # id → (название, родитель)
+    for c in root.iter("category"):
+        cid = c.get("id") or ""
+        if cid:
+            cats[cid] = ((c.text or "").strip(), c.get("parentId") or "")
+
+    def top_of(cid):
+        seen = set()
+        while cats.get(cid, ("", ""))[1] in cats and cid not in seen:
+            seen.add(cid)
+            cid = cats[cid][1]
+        return cats.get(cid, ("", ""))[0]
+
+    stats = {"всего": 0, "без цены": 0, "без фото": 0, "не тот раздел": 0}
+    tops, offers = {}, {}
+    fields = set()
+    for off in root.iter("offer"):
+        stats["всего"] += 1
+        fields.update(ch.tag for ch in off)
+        cost = num(text(off, "price"))
+        pics = [p.text.strip() for p in off.findall("picture") if p.text and p.text.strip()][:10]
+        cat = text(off, "categoryId")
+        top = top_of(cat)
+        tops[top] = tops.get(top, 0) + 1
+        if cost <= 0:
+            stats["без цены"] += 1
+            continue
+        if not pics:
+            stats["без фото"] += 1
+            continue
+        if SECTIONS and top.lower() not in SECTIONS:
+            stats["не тот раздел"] += 1
+            continue
+        article = text(off, "vendorCode", "article", "sku") or off.get("id", "")
+        oid = PREFIX + re.sub(r"\s+", "", off.get("id") or article)
+        qty_txt = text(off, "quantity_in_stock", "stock_quantity", "quantity", "count")
+        avail = (off.get("available") or "true").lower() != "false"
+        qty = int(num(qty_txt)) if qty_txt else (1 if avail else 0)
+        if not avail:
+            qty = 0
+        params = []
+        for p in off.findall("param"):
+            k, v = (p.get("name") or "").strip(), (p.text or "").strip()
+            if k and v and k not in ("Код запчасти", "Производитель"):
+                params.append((k, v + (f" {p.get('unit')}" if p.get("unit") else "")))
+        name_ua = text(off, "name_ua", "name")
+        name_ru = text(off, "name")
+        if not name_ru or name_ru == name_ua:  # у Romax русского названия нет — переводим по словарю
+            name_ru = texts.to_ru(name_ua)
+        desc_ua = strip_html(text(off, "description_ua", "description"))
+        desc_ru = strip_html(text(off, "description"))
+        if not desc_ru or desc_ru == desc_ua:
+            desc_ru = texts.to_ru(desc_ua)
+        offers[oid] = {
+            "article": article, "brand": clean_brand(text(off, "vendor", "brand")), "cat": cat, "top": top,
+            "price": retail(cost), "qty": max(qty, 0), "pics": pics, "params": params,
+            "name_ua": texts.unpack(name_ua), "name_ru": texts.unpack(name_ru), "desc_ua": desc_ua, "desc_ru": desc_ru,
+        }
+    print("Теги товара в выгрузке Romax:", sorted(fields))
+    print("Разделы Romax (всего товаров):", sorted(tops.items(), key=lambda x: -x[1]))
+    if not offers:
+        sys.exit("После фильтров не осталось ни одного товара, фид не обновляю")
+
+    # Товары из прошлого фида, которых Romax больше не отдаёт (нет остатка и т.п.): «нет в наличии».
+    kept = {}
+    if PREV and os.path.exists(PREV):
+        try:
+            for off in ET.parse(PREV).getroot().iter("offer"):
+                oid = off.get("id", "")
+                if oid.startswith(PREFIX) and oid not in offers:
+                    kept[oid] = {"keep": off}
+        except ET.ParseError:
+            print("Прошлый фид не читается, пропускаю")
+
+    # Потолок пакета Прома: свои товары + ASG + Romax не больше лимита.
+    asg = prom_count(ASG)
+    room = max(PROM_LIMIT - PROM_OWN - asg - len(kept), 0)
+    print(f"Лимит Прома {PROM_LIMIT}: своих с запасом {PROM_OWN}, ASG {asg}, пропавших Romax {len(kept)} → места {room}")
+    if len(offers) > room:
+        print(f"Не влезло, отрезаны самые дешёвые: {len(offers) - room}")
+        offers = dict(sorted(offers.items(), key=lambda x: -x[1]["price"])[:room])
+    in_stock = sum(1 for o in offers.values() if o["qty"] > 0)
+    used = {}
+    for o in offers.values():
+        used[o["top"]] = used.get(o["top"], 0) + 1
+    offers.update(kept)
+    write_yml(offers, cats)
+    print("По разделам в фиде:", sorted(used.items(), key=lambda x: -x[1]))
+    print("Итог:", ", ".join(f"{k}: {v}" for k, v in stats.items()),
+          f", в фиде: {len(offers)}, в наличии: {in_stock}, пропало у Romax: {len(kept)}")
+
+
+def cat_id(cid):
+    return str(CAT_BASE + int(cid)) if cid.isdigit() and int(cid) < 10000000 else "rx" + cid
+
+
+def write_yml(offers, cats):
+    now = datetime.now(timezone(timedelta(hours=2))).strftime("%Y-%m-%d %H:%M")
+    os.makedirs(os.path.dirname(OUT) or ".", exist_ok=True)
+    with open(OUT, "w", encoding="utf-8") as f:
+        f.write(f'<?xml version="1.0" encoding="UTF-8"?>\n<yml_catalog date="{now}">\n<shop>\n')
+        f.write('<name>Rovex</name>\n<currencies><currency id="UAH" rate="1"/></currencies>\n<categories>\n')
+        # Все группы Romax внутри одной главной группы «Ромакс»: на Проме их легко найти и удалить разом.
+        f.write(f'<category id="{ROOT_CAT}">Ромакс</category>\n')
+        for cid, (name, parent) in cats.items():
+            pid = cat_id(parent) if parent in cats else ROOT_CAT
+            f.write(f'<category id="{cat_id(cid)}" parentId="{pid}">{escape(name)}</category>\n')
+        f.write("</categories>\n<offers>\n")
+        for oid, o in offers.items():
+            if "keep" in o:
+                el = o["keep"]
+                el.set("available", "false")
+                q = el.find("quantity_in_stock")
+                if q is not None:
+                    q.text = "0"
+                f.write(ET.tostring(el, encoding="unicode").strip() + "\n")
+                continue
+            avail = "true" if o["qty"] > 0 else "false"
+            f.write(f'<offer id="{escape(oid)}" available="{avail}">\n')
+            f.write(f"<name>{escape(o['name_ru'])}</name>\n<name_ua>{escape(o['name_ua'])}</name_ua>\n")
+            f.write(f"<price>{o['price']}</price>\n<currencyId>UAH</currencyId>\n")
+            if o["cat"] in cats:
+                f.write(f"<categoryId>{cat_id(o['cat'])}</categoryId>\n")
+            for u in o["pics"]:
+                f.write(f"<picture>{escape(u)}</picture>\n")
+            if o["brand"]:
+                f.write(f"<vendor>{escape(o['brand'])}</vendor>\n")
+            f.write(f"<vendorCode>{escape(oid)}</vendorCode>\n")
+            f.write(f"<quantity_in_stock>{o['qty']}</quantity_in_stock>\n")
+            # Как у ASG: «Код запчасти» и «Производитель» заполнены всегда
+            f.write(f'<param name="Код запчасти">{escape(o["article"])}</param>\n')
+            if o["brand"]:
+                f.write(f'<param name="Производитель">{escape(o["brand"])}</param>\n')
+            for k, v in o["params"]:
+                f.write(f'<param name="{escape(k, {chr(34): "&quot;"})}">{escape(v)}</param>\n')
+            cat_ua = cats.get(o["cat"], ("", ""))[0]
+            d_ru = description("ru", o["name_ru"], o["brand"], o["article"], o["params"], o["desc_ru"])
+            d_ua = description("ua", o["name_ua"], o["brand"], o["article"], o["params"], o["desc_ua"])
+            f.write(f"<description><![CDATA[{d_ru.replace(']]>', '')}]]></description>\n")
+            f.write(f"<description_ua><![CDATA[{d_ua.replace(']]>', '')}]]></description_ua>\n")
+            kw_ru = texts.keywords("ru", o["name_ru"], o["brand"], o["article"], texts.to_ru(cat_ua), o["desc_ru"])
+            kw_ua = texts.keywords("ua", o["name_ua"], o["brand"], o["article"], cat_ua, o["desc_ua"])
+            f.write(f"<keywords>{escape(kw_ru)}</keywords>\n<keywords_ua>{escape(kw_ua)}</keywords_ua>\n")
+            f.write("</offer>\n")
+        f.write("</offers>\n</shop>\n</yml_catalog>\n")
+
+
+if __name__ == "__main__":
+    main()
