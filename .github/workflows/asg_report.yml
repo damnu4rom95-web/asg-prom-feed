@@ -2,9 +2,6 @@ name: Отчёт ASG — скидка от РРЦ
 
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-wslba9]
-    paths: ['scripts/asg_margin.py', '.github/workflows/asg_report.yml']
 
 permissions:
   contents: write
