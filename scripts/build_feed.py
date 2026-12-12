@@ -444,6 +444,8 @@ def main():
                         el = off.find(tag)
                         if el is not None and el.text:
                             el.text = texts.nobox(el.text)
+                            if tag in ("name", "description", "keywords"):
+                                el.text = texts.to_ru(el.text)
                     kept[oid] = {"keep": off}
                     gone += 1
         except ET.ParseError:
