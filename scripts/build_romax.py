@@ -137,6 +137,8 @@ def description(lang, name, brand, article, params, desc):
     out = [f"<h2>{escape(name)}</h2>"]
     if desc:
         out.append("<p>" + escape(desc).replace("\n", "<br>") + "</p>")
+    elif brand:
+        out.append(f"<p>{escape(name)} — товар бренду {escape(brand)}.</p>" if ua else f"<p>{escape(name)} — товар бренда {escape(brand)}.</p>")
     out.append("<h3>Характеристики</h3><table><tbody>")
     out += [f"<tr><td><b>{escape(k)}</b></td><td>{escape(v)}</td></tr>" for k, v in rows if k and v]
     out.append("</tbody></table>")
@@ -203,8 +205,8 @@ def main():
         if not name_ua or name_ua == name_ru:
             name_ua = to_ua(name_ru)
         desc_ru, desc_ua = cut(strip_html(text(off, "description"))), cut(strip_html(text(off, "description_ua")))
-        if not desc_ua or desc_ua == desc_ru:
-            desc_ua = to_ua(desc_ru)
+        if desc_ua == desc_ru:
+            desc_ua = ""  # перевод словарём даёт суржик: в укр. описании только характеристики (они у Romax на укр.)
         if not desc_ru:
             desc_ru = texts.to_ru(desc_ua)
         offers[oid] = {
