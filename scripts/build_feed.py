@@ -40,6 +40,16 @@ LOW_LIMIT = float(os.environ.get("LOW_PRICE_LIMIT") or 0)  # закупка де
 LOW_MARKUP = float(os.environ.get("LOW_MARKUP_PERCENT") or 65)  # — наценка выше, %
 ONLY_OE_PARTS = (os.environ.get("ONLY_OE_PARTS") or "1") == "1"  # запчасти и фильтры только оригинал
 PARTS_TOPS = {"Запчастини", "Фільтри"}
+# Андрей 12.12: отбор по категориям, не по брендам. Расходники внутри «Запчастин»
+# (щётки склоочистителя, автолампы) — не запчасти, берём любого бренда.
+CONSUMABLE_GROUPS = {"система склоочищення", "автолампи"}
+CONSUMABLE_WORDS = re.compile(r"склоочис|стеклоочист|двірник|дворник|wiper|автолам|лампа|лампоч|bulb", re.I)
+
+
+def is_consumable(path, name):
+    if any(p.lower().strip() in CONSUMABLE_GROUPS for p in path):
+        return True
+    return bool(CONSUMABLE_WORDS.search(name or ""))
 OE_BRANDS = {"TOYOTA", "LEXUS", "VAG", "VW", "VOLKSWAGEN", "AUDI", "SKODA", "SEAT", "BMW", "MINI", "MERCEDES", "MERCEDES-BENZ",
              "MB", "RENAULT", "DACIA", "NISSAN", "INFINITI", "HYUNDAI", "KIA", "HYUNDAI/KIA", "MOBIS", "FORD", "MOTORCRAFT",
              "OPEL", "GM", "CHEVROLET", "PSA", "PEUGEOT", "CITROEN", "HONDA", "MAZDA", "MITSUBISHI", "SUBARU", "SUZUKI",
@@ -460,9 +470,13 @@ def main():
     if ONLY_OE_PARTS:
         for oid in list(offers):
             o = offers[oid]
-            if top_of(o["cat"]) in PARTS_TOPS and o["brand"].upper().strip() not in OE_BRANDS:
+            if top_of(o["cat"]) in PARTS_TOPS and o["brand"].upper().strip() not in OE_BRANDS \
+                    and not is_consumable(path_of(o["cat"]), o["name"]):
                 removed[oid] = offers.pop(oid)
         print(f"Аналоговые запчасти и фильтры убраны: {len(removed)}")
+        print("Расходники из «Запчастин» оставлены (щётки, лампы):",
+              sum(1 for o in offers.values() if top_of(o["cat"]) in PARTS_TOPS
+                  and o["brand"].upper().strip() not in OE_BRANDS))
     # Андрей 12.12: аккумуляторы +25% (конкуренты дешевле), остальное +MARKUP
     for o in offers.values():
         if o["cost"] > 0 and top_of(o["cat"]) == "Акумуляторні батареї":
