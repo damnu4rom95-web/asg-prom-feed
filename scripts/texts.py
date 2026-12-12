@@ -95,6 +95,14 @@ def oil_kind(lang, name):
     return ""
 
 
+BOX = re.compile(r"\s*[(\[]?\s*\d+\s*шт\.?\s*/\s*(?:ящ|уп|кор|пак|бл)[а-яіїє]*\.?\s*[)\]]?", re.I)
+
+
+def nobox(s):
+    """Продаём поштучно: убираем «(18шт./ящ.)», «(160шт/ящ)» и т.п."""
+    return re.sub(r"[ \t]{2,}", " ", BOX.sub("", s or "")).strip()
+
+
 def title(lang, name, top=""):
     """Если в названии нет слов, что это за товар, ставим тип впереди: «Акумулятор 60 Ah/12V …», «Моторна олива Castrol …»."""
     name = unpack(re.sub(r"\bNEW!*|!{2,}", " ", name or ""))

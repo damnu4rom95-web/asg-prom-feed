@@ -454,6 +454,7 @@ def write_yml(offers, cats):
             while cats.get(top_id, ("", ""))[1] in cats:
                 top_id = cats[top_id][1]
             top = cats.get(top_id, ("", ""))[0]
+            o["name"], o["desc"] = texts.nobox(o["name"]), texts.nobox(o["desc"] or "")
             name_ua = texts.title("ua", o["name"], top)
             name_ru = texts.title("ru", texts.to_ru(o["name"]), top)
 
