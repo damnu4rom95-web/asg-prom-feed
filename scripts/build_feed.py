@@ -389,6 +389,10 @@ def main():
                 # Только то, что ASG перестал отдавать совсем (не отсечённое ценой/фото): ставим «нет в наличии».
                 if (oid.startswith(PREFIX) and oid not in all_ids and off.find("picture") is not None
                         and off.findtext("categoryId") != DEL_CAT):  # удалённые с Прома не возвращаем
+                    for tag in ("name", "name_ua", "description", "description_ua", "keywords", "keywords_ua"):
+                        el = off.find(tag)
+                        if el is not None and el.text:
+                            el.text = texts.nobox(el.text)
                     kept[oid] = {"keep": off}
                     gone += 1
         except ET.ParseError:
