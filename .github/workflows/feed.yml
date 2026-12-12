@@ -89,3 +89,4 @@ jobs:
           git add prom.yml
           git commit -q -m "ASG не отвечает больше 30 ч: всё снято с наличия"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed
+          
