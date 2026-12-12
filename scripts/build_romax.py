@@ -59,6 +59,35 @@ def _load_unknown():
 
 
 PROM_UNKNOWN = _load_unknown()
+# Укр. слова, которые встречаются в русских названиях Romax (дополнение к общему словарю)
+_UA_RU_ROMAX = {"стрічка": "лента", "ягідный": "ягодный", "гріпсы": "грипсы", "універсальный": "универсальный",
+                "крило": "крыло", "заднє": "заднее", "велосипедне": "велосипедное", "сідло": "седло",
+                "чорне": "черное"}
+
+
+def ru_name(n):
+    n = texts.to_ru(n)
+    n = re.sub(r"[А-Яа-яЁёІіЇїЄєҐґ']+", lambda m: _keep_case(m.group(0), _UA_RU_ROMAX.get(m.group(0).lower())), n)
+    return dedupe_code(n)
+
+
+def _keep_case(w, r):
+    if not r:
+        return w
+    return r[0].upper() + r[1:] if w[0].isupper() else r
+
+
+def dedupe_code(n):
+    """«… (GR70210) (GR70210)» и «… GR19910 (GR19910)» → артикул один раз в конце."""
+    m = re.search(r"\(([^()]{1,40})\)\s*$", n)
+    if not m:
+        return n
+    code = m.group(1)
+    body = n[:m.start()].rstrip()
+    body = re.sub(r"(\s*\(?%s\)?)+$" % re.escape(code), "", body).rstrip(" ,")
+    return f"{body} ({code})"
+
+
 NAME_MAX = 130  # Пром обрезает названия длиннее 130 символов
 
 
@@ -264,9 +293,10 @@ def main():
             if k and v and k not in ("Код запчасти", "Производитель", "Бренд"):
                 params.append((k, v + (f" {p.get('unit')}" if p.get("unit") else "")))
         # У Romax в выгрузке для Прома название и описание бывают только на одном языке: второй переводим по словарю
-        name_ru, name_ua = texts.to_ru(text(off, "name")), text(off, "name_ua")  # у Romax в рус. названиях бывают укр. слова
+        name_ru, name_ua = ru_name(text(off, "name")), text(off, "name_ua")  # у Romax в рус. названиях бывают укр. слова
         if not name_ua or name_ua == name_ru:
             name_ua = to_ua(name_ru)
+        name_ua = dedupe_code(name_ua)
         desc_ru, desc_ua = cut(strip_html(text(off, "description"))), cut(strip_html(text(off, "description_ua")))
         if desc_ua == desc_ru:
             desc_ua = ""  # перевод словарём даёт суржик: в укр. описании только характеристики (они у Romax на укр.)
