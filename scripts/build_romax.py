@@ -242,8 +242,8 @@ def main():
     if PREV and os.path.exists(PREV):
         try:
             prev_root = ET.parse(PREV).getroot()
-            # Фиды до 12.12 13:00 были пробными (все 6 463 товара, на Пром не грузились): их не учитываем
-            if (prev_root.get("date") or "") < "2026-12-12 13:00":
+            # Фиды до 12.12 13:30 были пробными (все 6 463 товара, на Пром не грузились): их не учитываем
+            if (prev_root.get("date") or "") < "2026-12-12 13:30":
                 prev_root = ET.Element("x")
             for off in prev_root.iter("offer"):
                 oid = off.get("id", "")

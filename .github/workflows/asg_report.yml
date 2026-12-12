@@ -1,0 +1,41 @@
+name: Отчёт ASG — скидка от РРЦ
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-wslba9]
+    paths: ['scripts/asg_margin.py', '.github/workflows/asg_report.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Посчитать
+        env:
+          ASG_LOGIN: ${{ secrets.ASG_LOGIN }}
+          ASG_PASSWORD: ${{ secrets.ASG_PASSWORD }}
+          ASG_SALT: ${{ secrets.ASG_SALT }}
+        run: python scripts/asg_margin.py out > /dev/null
+      # В отчёте закупочные цены, а репозиторий открытый: публикуем только в зашифрованном виде
+      # (открыть может только владелец закрытого ключа к data/report_key.pub.pem)
+      - name: Зашифровать и опубликовать в ветку reports
+        run: |
+          cd out
+          tar czf report.tgz asg_margin.txt asg_rrp30.csv && rm asg_margin.txt asg_rrp30.csv
+          openssl rand -hex 32 > k.txt
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in report.tgz -out report.tgz.enc -pass file:k.txt
+          openssl pkeyutl -encrypt -pubin -inkey ../data/report_key.pub.pem -in k.txt -out k.enc
+          rm k.txt report.tgz
+          git init -q -b reports
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add report.tgz.enc k.enc
+          git commit -q -m "Отчёт ASG (зашифрован) на $(TZ=Europe/Kiev date '+%F %H:%M')"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" reports
