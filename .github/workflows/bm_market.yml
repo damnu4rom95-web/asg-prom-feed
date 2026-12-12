@@ -1,10 +1,10 @@
 name: BM Parts — сверка цен с Промом
 
+# Запуск вручную раз в месяц: Actions → «BM Parts — сверка цен с Промом» → Run workflow.
+# Отчёт с закупкой шифруется ключом data/bm_probe_key.pub.pem (закрытый ключ у Claude в треде; для нового треда ключ заменить).
+
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-98tjc3]
-    paths: [scripts/bm_market.py, .github/workflows/bm_market.yml]
 
 permissions:
   contents: write
