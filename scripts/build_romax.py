@@ -241,8 +241,13 @@ def main():
     kept = {}
     if PREV and os.path.exists(PREV):
         try:
-            for off in ET.parse(PREV).getroot().iter("offer"):
+            prev_root = ET.parse(PREV).getroot()
+            # Фиды до 12.12 13:00 были пробными (все 6 463 товара, на Пром не грузились): их не учитываем
+            if (prev_root.get("date") or "") < "2026-12-12 13:00":
+                prev_root = ET.Element("x")
+            for off in prev_root.iter("offer"):
                 oid = off.get("id", "")
+                # Было в фиде (а значит, на Проме), теперь нет: Romax не отдаёт или скидка стала < 30% → «нет в наличии»
                 if oid.startswith(PREFIX) and oid not in offers:
                     kept[oid] = {"keep": off}
         except ET.ParseError:
