@@ -38,7 +38,44 @@ ASG = sys.argv[3] if len(sys.argv) > 3 else ""  # текущий фид ASG: с�
 PREFIX = "ROMAX-"
 ROOT_CAT = "910000000"  # главная группа «Ромакс» на Проме
 CAT_BASE = 910000000  # id групп Romax сдвинуты, чтобы не пересечься с группами ASG
-BRAND_ALIAS = {}  # бренды, которые Пром пишет по-другому: {"НАПИСАНИЕ ROMAX": "как на Проме"}
+# Бренды, которые Пром пишет по-другому: {"НАПИСАНИЕ ROMAX": "как в справочнике Прома"}
+BRAND_ALIAS = {"HOGERT": "Hogert Technik", "HÖGERT": "Hogert Technik", "HOEGERT": "Hogert Technik",
+               "WD40": "WD-40", "WD 40": "WD-40",
+               "OBOR": "Greys"}  # Obor — модель покрышек Greys, не бренд
+
+
+def _load_unknown():
+    # Бренды, которых нет в справочнике Прома: бренд в карточке оставляем,
+    # но не шлём «Код запчасти»/«Производитель», иначе ошибка «Неизвестный производитель»
+    out = set()
+    base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
+    for fn in ("prom_unknown_brands.txt", "prom_unknown_brands_romax.txt"):
+        try:
+            with open(os.path.join(base, fn), encoding="utf-8") as f:
+                out |= {l.strip().upper() for l in f if l.strip() and not l.startswith("#")}
+        except FileNotFoundError:
+            pass
+    return out
+
+
+PROM_UNKNOWN = _load_unknown()
+NAME_MAX = 130  # Пром обрезает названия длиннее 130 символов
+
+
+def fit_name(n, limit=NAME_MAX):
+    """Укоротить название до limit по целому слову, сохранив артикул «(…)» в конце."""
+    n = re.sub(r"\s+", " ", n).strip()
+    if len(n) <= limit:
+        return n
+    m = re.search(r"\s(\([^()]{1,40}\))$", n)
+    tail = " " + m.group(1) if m else ""
+    body = n[: m.start()] if m else n
+    room = limit - len(tail)
+    cut_ = body[:room + 1]
+    if " " in cut_:
+        cut_ = cut_[: cut_.rfind(" ")]
+    cut_ = cut_[:room].rstrip(" ,.;:-–/(")
+    return cut_ + tail
 
 
 _RU_UA = {}
@@ -238,7 +275,7 @@ def main():
         offers[oid] = {
             "article": article, "brand": clean_brand(text(off, "vendor", "brand")), "cat": cat, "top": top,
             "price": math.ceil(r), "qty": max(qty, 0), "pics": pics, "params": params,
-            "name_ua": no_box(texts.unpack(name_ua)), "name_ru": no_box(texts.unpack(name_ru)), "desc_ua": desc_ua, "desc_ru": desc_ru,
+            "name_ua": fit_name(no_box(texts.unpack(name_ua))), "name_ru": fit_name(no_box(texts.unpack(name_ru))), "desc_ua": desc_ua, "desc_ru": desc_ru,
         }
     report = [f"Теги товара в выгрузке Romax: {sorted(fields)}",
               "Разделы Romax (с ценой, всего): " + ", ".join(f"{k} {v}" for k, v in sorted(tops.items(), key=lambda x: -x[1]))]
@@ -349,9 +386,9 @@ def write_yml(offers, cats):
                 f.write(f"<vendor>{escape(o['brand'])}</vendor>\n")
             f.write(f"<vendorCode>{escape(oid)}</vendorCode>\n")
             f.write(f"<quantity_in_stock>{o['qty']}</quantity_in_stock>\n")
-            # Как у ASG: «Код запчасти» и «Производитель» заполнены всегда
-            f.write(f'<param name="Код запчасти">{escape(o["article"])}</param>\n')
-            if o["brand"]:
+            # «Код запчасти» и «Производитель» — только для брендов, которые есть в справочнике Прома
+            if o["brand"] and o["brand"].upper() not in PROM_UNKNOWN:
+                f.write(f'<param name="Код запчасти">{escape(o["article"])}</param>\n')
                 f.write(f'<param name="Производитель">{escape(o["brand"])}</param>\n')
             for k, v in o["params"]:
                 f.write(f'<param name="{escape(k, {chr(34): "&quot;"})}">{escape(v)}</param>\n')
