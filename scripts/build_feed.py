@@ -253,6 +253,47 @@ def clean_brand(b):
 BRAND_ALIAS = {}  # G-Pard: в справочнике Прома нет ни G-Pard, ни GPARD — оставляем как у ASG
 
 
+MIN_GROUP_MARKUP = float(os.environ.get("MIN_GROUP_MARKUP") or 25)  # ниже не опускаемся: комиссия Прома 10–15%
+MARKUP_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "asg_markup.csv")
+
+
+def load_markup_rules():
+    """Строки «бренд;группа;наценка». Пустое поле = любое. Группа — название любой категории ASG
+    на пути товара (главная группа, подгруппа или сама категория). Бренд главнее группы,
+    более глубокая группа главнее общей."""
+    rules = []
+    try:
+        with open(MARKUP_FILE, encoding="utf-8-sig") as f:
+            for line in f:
+                line = line.split("#", 1)[0].strip()
+                if not line or line.lower().startswith("бренд;"):
+                    continue
+                b, g, m = (line.split(";") + ["", "", ""])[:3]
+                try:
+                    rules.append((b.strip().upper(), g.strip().lower(), float(m.replace(",", "."))))
+                except ValueError:
+                    continue
+    except FileNotFoundError:
+        pass
+    return rules
+
+
+def markup_for(rules, brand, path):
+    """path — названия категорий от главной группы до категории товара."""
+    brand = (brand or "").upper().strip()
+    path = [p.lower().strip() for p in path]
+    best, score = None, -1
+    for b, g, m in rules:
+        if b and b != brand:
+            continue
+        if g and g not in path:
+            continue
+        sc = (100 if b else 0) + (path.index(g) + 1 if g else 0)
+        if sc > score:
+            best, score = m, sc
+    return best
+
+
 def retail(cost, rrp, markup=None):
     # Правило Андрея (12.12): 40% на все позиции; ступень LOW_* выключена (LOW_PRICE_LIMIT=0)
     if markup is None:
@@ -407,6 +448,14 @@ def main():
             cid = cats[cid][1]
         return cats.get(cid, ("", ""))[0]
 
+    def path_of(cid):
+        out, seen_ = [], set()
+        while cid in cats and cid not in seen_:
+            seen_.add(cid)
+            out.append(cats[cid][0])
+            cid = cats[cid][1]
+        return out[::-1]
+
     removed = {}
     if ONLY_OE_PARTS:
         for oid in list(offers):
@@ -418,6 +467,16 @@ def main():
     for o in offers.values():
         if o["cost"] > 0 and top_of(o["cat"]) == "Акумуляторні батареї":
             o["price"] = retail(o["cost"], o["rrp"], BATTERY_MARKUP)
+    # Андрей 12.12: наценка по группам под рынок Прома (data/asg_markup.csv, сверка market_check)
+    rules = load_markup_rules()
+    if rules:
+        hits = 0
+        for o in offers.values():
+            m = markup_for(rules, o["brand"], path_of(o["cat"]))
+            if m is not None and o["cost"] > 0:
+                o["price"] = retail(o["cost"], o["rrp"], max(m, MIN_GROUP_MARKUP))
+                hits += 1
+        print(f"Наценка по группам: правил {len(rules)}, применено к {hits} товарам")
     tops = {}
     for o in offers.values():
         t = top_of(o["cat"])
