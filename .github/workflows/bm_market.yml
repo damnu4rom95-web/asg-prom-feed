@@ -1,0 +1,40 @@
+name: BM Parts — сверка цен с Промом
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-98tjc3]
+    paths: [scripts/bm_market.py, .github/workflows/bm_market.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  market:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Сверить
+        env:
+          BMPARTS_TOKEN: ${{ secrets.BMPARTS_TOKEN }}
+        run: python scripts/bm_market.py out 600 | grep -v '^\[' || true
+      # В отчёте закупка, репозиторий открытый: только зашифрованно
+      - name: Зашифровать и опубликовать в ветку reports-bm-market
+        if: always()
+        run: |
+          cd out
+          tar czf report.tgz * && find . -type f ! -name report.tgz -delete
+          openssl rand -hex 32 > k.txt
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in report.tgz -out report.tgz.enc -pass file:k.txt
+          openssl pkeyutl -encrypt -pubin -inkey ../data/bm_probe_key.pub.pem -in k.txt -out k.enc
+          rm k.txt report.tgz
+          git init -q -b reports-bm-market
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add report.tgz.enc k.enc
+          git commit -q -m "Сверка BM Parts с Промом (зашифрована) $(TZ=Europe/Kiev date '+%F %H:%M')"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" reports-bm-market
