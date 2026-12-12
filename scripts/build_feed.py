@@ -501,8 +501,6 @@ def write_yml(offers, cats):
                     for pp in el.findall("param"):
                         if pp.get("name") in ("Код запчасти", "Производитель"):
                             el.remove(pp)
-                    if el.find("vendor") is not None:
-                        el.remove(el.find("vendor"))
                 q = el.find("quantity_in_stock")
                 if q is not None:
                     q.text = "0"
@@ -526,7 +524,7 @@ def write_yml(offers, cats):
             for u in o["pics"]:
                 f.write(f"<picture>{escape(u)}</picture>\n")
             known = o["brand"] and o["brand"].upper() not in PROM_UNKNOWN
-            if known:
+            if o["brand"]:  # бренд в карточке оставляем всегда (решение Андрея)
                 f.write(f"<vendor>{escape(o['brand'])}</vendor>\n")
             f.write(f"<vendorCode>{escape(oid)}</vendorCode>\n")
             f.write(f"<quantity_in_stock>{o['qty']}</quantity_in_stock>\n")
