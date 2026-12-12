@@ -3,8 +3,8 @@
 Секреты (Settings → Secrets and variables → Actions → Secrets):
   ASG_LOGIN, ASG_PASSWORD, ASG_SALT — логин, пароль кабинета ASG и секретная строка от менеджера.
 Переменные (там же → Variables), все необязательные:
-  MARKUP_PERCENT  наценка, % (по умолчанию 35, от закупки)
-  MIN_MARGIN      минимальная наценка в гривнах (по умолчанию 50)
+  MARKUP_PERCENT  наценка, % (по умолчанию 50, от закупки; правило Андрея 12.12: 50% на всё)
+  MIN_MARGIN      минимальная наценка в гривнах (по умолчанию 0)
   MIN_STOCK       выставлять товар, только если у ASG не меньше стольких штук (по умолчанию 1)
   STOCK_RESERVE   сколько штук вычитать из остатка ASG (по умолчанию 0)
   ROUND_TO_9      1 = округлять цену вверх до ...9 (по умолчанию 1)
@@ -29,13 +29,13 @@ API = "https://api-online.asg.ua/api"
 LOGIN = os.environ.get("ASG_LOGIN", "").strip()
 PASSWORD = os.environ.get("ASG_PASSWORD", "")
 SALT = os.environ.get("ASG_SALT", "")
-MARKUP = float(os.environ.get("MARKUP_PERCENT") or 35)
-MIN_MARGIN = float(os.environ.get("MIN_MARGIN") or 50)
+MARKUP = float(os.environ.get("MARKUP_PERCENT") or 50)
+MIN_MARGIN = float(os.environ.get("MIN_MARGIN") or 0)
 MIN_STOCK = int(os.environ.get("MIN_STOCK") or 1)
 RESERVE = int(os.environ.get("STOCK_RESERVE") or 0)
 ROUND_TO_9 = (os.environ.get("ROUND_TO_9") or "1") == "1"
 MIN_PRICE = float(os.environ.get("MIN_PRICE") or 0)  # цена на Проме (с наценкой) не ниже, грн
-LOW_LIMIT = float(os.environ.get("LOW_PRICE_LIMIT") or 500)  # дешевле этого (при обычной наценке) —
+LOW_LIMIT = float(os.environ.get("LOW_PRICE_LIMIT") or 0)  # закупка дешевле этого —
 LOW_MARKUP = float(os.environ.get("LOW_MARKUP_PERCENT") or 65)  # — наценка выше, %
 ONLY_OE_PARTS = (os.environ.get("ONLY_OE_PARTS") or "1") == "1"  # запчасти и фильтры только оригинал
 PARTS_TOPS = {"Запчастини", "Фільтри"}
@@ -210,15 +210,15 @@ BRAND_ALIAS = {"G-PARD": "GPARD"}
 
 
 def retail(cost, rrp, markup=None):
-    markup = MARKUP if markup is None else markup
+    # Правило Андрея (12.12): 50% на все позиции; ступень LOW_* выключена (LOW_PRICE_LIMIT=0)
+    if markup is None:
+        markup = LOW_MARKUP if cost < LOW_LIMIT else MARKUP
     price = max(cost * (1 + markup / 100), cost + MIN_MARGIN)
     if rrp:
         price = max(price, rrp)
     price = math.ceil(price)
     if ROUND_TO_9 and price % 10 != 9:
         price = price - price % 10 + 9
-    if markup == MARKUP and price < LOW_LIMIT and LOW_MARKUP > MARKUP:
-        return retail(cost, rrp, LOW_MARKUP)
     return price
 
 
