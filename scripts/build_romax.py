@@ -57,6 +57,8 @@ def to_ua(t):
     """Пословный перевод рус → укр по тому же словарю (обратно); неизвестные слова остаются."""
     def rep(m):
         w = m.group(0)
+        if m.start() and t[m.start() - 1].isdigit():
+            return w  # «5000К», «12В», «35мм»: единицы после числа не переводим
         r = _RU_UA.get(w.lower())
         if not r:
             return w
