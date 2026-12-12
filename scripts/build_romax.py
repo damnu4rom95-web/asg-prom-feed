@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import texts  # noqa: E402
 
 URL = os.environ.get("ROMAX_XML_URL", "").strip()
+RRP_URL = os.environ.get("ROMAX_RRP_URL", "").strip()  # вторая выгрузка Romax: те же товары с РРЦ
 # Наценка для всех поставщиков (Андрей, 12.12.2026): +50% к закупке на всё, без порогов, цена до …9
 MARKUP = float(os.environ.get("MARKUP_PERCENT") or 50)
 SECTIONS = {s.strip().lower() for s in (os.environ.get("ROMAX_SECTIONS") or "").split(",") if s.strip()}
@@ -85,13 +86,14 @@ def clean_brand(b):
     return BRAND_ALIAS.get(b.upper(), b)
 
 
-def download():
-    if not URL:
+def download(url=None):
+    url = url or URL
+    if not url:
         sys.exit("Не задан секрет ROMAX_XML_URL")
     last = None
     for i in range(5):
         try:
-            req = urllib.request.Request(URL, headers={"User-Agent": "Mozilla/5.0 (feed-builder)"})
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (feed-builder)"})
             with urllib.request.urlopen(req, timeout=300) as r:
                 data = r.read()
             if b"<offer" not in data:
@@ -168,6 +170,7 @@ def main():
             cid = cats[cid][1]
         return cats.get(cid, ("", ""))[0]
 
+    costs = {}
     stats = {"всего": 0, "без цены": 0, "без фото": 0, "не тот раздел": 0}
     tops, offers = {}, {}
     fields = set()
@@ -178,6 +181,7 @@ def main():
         pics = [p.text.strip() for p in off.findall("picture") if p.text and p.text.strip()][:10]
         cat = text(off, "categoryId")
         top = top_of(cat)
+        costs[off.get("id", "")] = (cost, text(off, "vendor") or "Без бренду", top, cats.get(cat, ("", ""))[0])
         tops[top] = tops.get(top, 0) + 1
         if cost <= 0:
             stats["без цены"] += 1
@@ -243,12 +247,46 @@ def main():
         used[o["top"]] = used.get(o["top"], 0) + 1
     offers.update(kept)
     write_yml(offers, cats)
+    if RRP_URL:
+        margin_report(costs)
     report += ["По разделам в фиде: " + ", ".join(f"{k} {v}" for k, v in sorted(used.items(), key=lambda x: -x[1])),
                "Итог: " + ", ".join(f"{k}: {v}" for k, v in stats.items())
                + f", в фиде: {len(offers)}, в наличии: {in_stock}, пропало у Romax: {len(kept)}, место на Проме: {room}"]
     print("\n".join(report))
     with open(os.path.join(os.path.dirname(OUT) or ".", "romax_report.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(report) + "\n")
+
+
+def margin_report(costs):
+    """Скидка Romax от РРЦ (1 − закупка/РРЦ) по брендам, разделам и группам: где есть смысл продавать по РРЦ."""
+    rrp = {}
+    for off in ET.fromstring(download(RRP_URL)).iter("offer"):
+        rrp[off.get("id", "")] = num(text(off, "price"))
+    rows = []
+    for oid, (cost, brand, top, cat) in costs.items():
+        r = rrp.get(oid, 0)
+        if cost > 0 and r > 0:
+            rows.append((1 - cost / r, r, brand, top, cat))
+    lines = [f"Товаров с закупкой и РРЦ: {len(rows)}",
+             f"Скидка от РРЦ ≥30%: {sum(1 for d, *_ in rows if d >= 0.30)}, ≥25%: {sum(1 for d, *_ in rows if d >= 0.25)}",
+             f"Из них (≥30%) с РРЦ от 1000 грн: {sum(1 for d, r, *_ in rows if d >= 0.30 and r >= 1000)}", ""]
+
+    def table(title, idx):
+        g = {}
+        for row in rows:
+            g.setdefault(row[idx], []).append(row)
+        lines.append(f"== {title}: товаров | средняя скидка | медиана | ≥30% шт. | ≥30% и РРЦ≥1000 шт. ==")
+        for k, v in sorted(g.items(), key=lambda x: -sum(1 for d, *_ in x[1] if d >= 0.30)):
+            ds = sorted(d for d, *_ in v)
+            lines.append(f"{k} | {len(v)} | {sum(ds) / len(ds):.0%} | {ds[len(ds) // 2]:.0%} | "
+                         f"{sum(1 for d in ds if d >= 0.30)} | {sum(1 for d, r, *_ in v if d >= 0.30 and r >= 1000)}")
+        lines.append("")
+    table("Разделы", 3)
+    table("Бренды", 2)
+    table("Группы", 4)
+    with open(os.path.join(os.path.dirname(OUT) or ".", "romax_margin.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines[:3]))
 
 
 def cat_id(cid):
