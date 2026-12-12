@@ -160,6 +160,48 @@ def fix_url(u):
     return u.strip().replace("://cdn.3tak.net/", "://cdn.online.asg.ua/")
 
 
+def _load_unknown():
+    path = os.path.join(os.path.dirname(__file__), "..", "data", "prom_unknown_brands.txt")
+    try:
+        return {l.strip().upper() for l in open(path, encoding="utf-8") if l.strip() and not l.startswith("#")}
+    except OSError:
+        return set()
+
+
+PROM_UNKNOWN = _load_unknown()
+PIC_MAX = 9.5 * 1024 * 1024  # Пром не берёт фото больше 10 МБ
+
+
+def pic_ok(u):
+    """Фото должно открываться (200), быть картинкой и весить меньше 10 МБ, иначе Пром ругается."""
+    for _ in range(2):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(u, method="HEAD"), timeout=30) as r:
+                size = int(r.headers.get("Content-Length") or 0)
+                return r.status == 200 and r.headers.get("Content-Type", "").startswith("image") and size < PIC_MAX
+        except urllib.error.HTTPError:
+            return False
+        except Exception:
+            time.sleep(1)
+    return True  # сеть моргнула — не выкидываем фото из-за нас
+
+
+def filter_pics(offers):
+    from concurrent.futures import ThreadPoolExecutor
+    urls = sorted({u for o in offers.values() for u in o["pics"]})
+    with ThreadPoolExecutor(24) as ex:
+        good = dict(zip(urls, ex.map(pic_ok, urls)))
+    bad = [u for u, g in good.items() if not g]
+    dropped = 0
+    for oid in list(offers):
+        o = offers[oid]
+        o["pics"] = [u for u in o["pics"] if good.get(u, True)]
+        if not o["pics"]:
+            del offers[oid]
+            dropped += 1
+    print(f"Проверено фото: {len(urls)}, плохих (не 200 / >10 МБ): {len(bad)}, товаров без единого фото убрано: {dropped}", bad[:5])
+
+
 def check_pics(urls):
     ok = 0
     for u in urls:
@@ -384,6 +426,7 @@ def main():
     cheap = [oid for oid, o in offers.items() if o["price"] <= 0 or o["price"] < MIN_PRICE]  # без цены Пром не примет
     for oid in cheap:
         del offers[oid]
+    filter_pics(offers)
     print(f"Дешевле {MIN_PRICE:.0f} грн, не попали в фид: {len(cheap)}")
 
     # Товары из прошлого фида, которых ASG больше не отдаёт: оставляем «нет в наличии».
@@ -450,9 +493,15 @@ def write_yml(offers, cats):
                 if not any(pp.get("name") == "Код запчасти" for pp in el.findall("param")):
                     pc = ET.SubElement(el, "param", name="Код запчасти")
                     pc.text = (el.findtext("vendorCode") or "").replace(PREFIX, "", 1)
-                    if el.findtext("vendor"):
+                    if el.findtext("vendor") and clean_brand(el.findtext("vendor")).upper() not in PROM_UNKNOWN:
                         pv = ET.SubElement(el, "param", name="Производитель")
                         pv.text = clean_brand(el.findtext("vendor"))
+                if clean_brand(el.findtext("vendor") or "").upper() in PROM_UNKNOWN:
+                    for pp in el.findall("param"):
+                        if pp.get("name") in ("Код запчасти", "Производитель"):
+                            el.remove(pp)
+                    if el.find("vendor") is not None:
+                        el.remove(el.find("vendor"))
                 q = el.find("quantity_in_stock")
                 if q is not None:
                     q.text = "0"
@@ -475,13 +524,14 @@ def write_yml(offers, cats):
                 f.write(f"<categoryId>{escape(o['cat'])}</categoryId>\n")
             for u in o["pics"]:
                 f.write(f"<picture>{escape(u)}</picture>\n")
-            if o["brand"]:
+            known = o["brand"] and o["brand"].upper() not in PROM_UNKNOWN
+            if known:
                 f.write(f"<vendor>{escape(o['brand'])}</vendor>\n")
             f.write(f"<vendorCode>{escape(oid)}</vendorCode>\n")
             f.write(f"<quantity_in_stock>{o['qty']}</quantity_in_stock>\n")
             # Пром для автотоваров требует характеристики «Код запчасти» и «Производитель»
-            f.write(f'<param name="Код запчасти">{escape(o["article"])}</param>\n')
-            if o["brand"]:
+            if known:
+                f.write(f'<param name="Код запчасти">{escape(o["article"])}</param>\n')
                 f.write(f'<param name="Производитель">{escape(o["brand"])}</param>\n')
             args = (o["brand"], o["article"], cat_name, o["desc"])
             d_ru = texts.description("ru", name_ru, o["brand"], o["article"], texts.to_ru(cat_name), o["desc"], top)
