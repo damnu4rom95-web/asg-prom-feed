@@ -1,0 +1,66 @@
+name: Фид BM Parts для Prom
+
+on:
+  schedule:
+    # Каждые 4 часа: 01:53, 05:53, 09:53, 13:53, 17:53, 21:53 по Киеву (зимой)
+    - cron: '53 23,3,7,11,15,19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: feed-bm
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Прошлый фид BM Parts и фиды других поставщиков
+        run: |
+          git fetch -q origin feed-bm && git show FETCH_HEAD:bm.yml > prev.yml || true
+          git fetch -q origin feed && git show FETCH_HEAD:prom.yml > asg.yml || true
+          git fetch -q origin feed-romax && git show FETCH_HEAD:romax.yml > romax.yml || true
+
+      - name: Собрать фид
+        env:
+          BMPARTS_TOKEN: ${{ secrets.BMPARTS_TOKEN }}
+          BM_MAX: ${{ vars.BM_MAX }}
+          PROM_LIMIT: ${{ vars.PROM_LIMIT }}
+          PROM_OWN: ${{ vars.PROM_OWN }}
+        run: python scripts/build_bm.py out/bm.yml prev.yml asg.yml romax.yml
+
+      - name: Опубликовать в ветку feed-bm
+        run: |
+          cd out
+          git init -q -b feed-bm
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bm.yml bm_report.txt
+          git commit -q -m "Фид BM Parts на $(TZ=Europe/Kiev date '+%F %H:%M')"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed-bm
+
+      # BM Parts не отвечает, а фиду больше 30 часов: снимаем все товары BM Parts с наличия.
+      - name: Старый фид, снять с наличия
+        if: failure()
+        run: |
+          git fetch -q origin feed-bm || exit 0
+          age=$(( $(date +%s) - $(git log -1 --format=%ct FETCH_HEAD) ))
+          echo "Возраст фида: $((age/3600)) ч"
+          [ "$age" -gt 108000 ] || exit 0
+          mkdir -p stale && git show FETCH_HEAD:bm.yml > stale/bm.yml
+          sed -i -e 's/available="true"/available="false"/g' \
+                 -e 's#<quantity_in_stock>[0-9]*</quantity_in_stock>#<quantity_in_stock>0</quantity_in_stock>#g' stale/bm.yml
+          cd stale
+          git init -q -b feed-bm
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bm.yml
+          git commit -q -m "BM Parts не отвечает больше 30 ч: всё снято с наличия"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed-bm
