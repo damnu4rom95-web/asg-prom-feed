@@ -1,0 +1,43 @@
+name: Сверка цен ASG с Промом
+
+# Только публичные данные: наша цена из открытого фида и цены конкурентов на Prom.ua.
+on:
+  workflow_dispatch:
+    inputs:
+      total:
+        description: 'Сколько товаров проверить'
+        default: '400'
+
+permissions:
+  contents: write
+
+concurrency: market-check
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Текущий фид ASG
+        run: git fetch -q origin feed && git show FETCH_HEAD:prom.yml > asg.yml
+
+      - name: Сверка с Промом
+        run: python scripts/market_check.py asg.yml out "${{ github.event.inputs.total || '400' }}"
+
+      - name: Опубликовать в ветку market
+        if: always()
+        run: |
+          [ -d out ] || exit 0
+          cd out
+          git init -q -b market
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Сверка с Промом $(TZ=Europe/Kiev date '+%F %H:%M')" || exit 0
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" market
