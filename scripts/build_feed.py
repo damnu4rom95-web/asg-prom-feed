@@ -197,9 +197,10 @@ def filter_pics(offers):
         o = offers[oid]
         o["pics"] = [u for u in o["pics"] if good.get(u, True)]
         if not o["pics"]:
-            del offers[oid]
+            # Товар уже может быть на Проме: не выкидываем (иначе завис бы в наличии), а снимаем с наличия
+            o["qty"] = 0
             dropped += 1
-    print(f"Проверено фото: {len(urls)}, плохих (не 200 / >10 МБ): {len(bad)}, товаров без единого фото убрано: {dropped}", bad[:5])
+    print(f"Проверено фото: {len(urls)}, плохих (не 200 / >10 МБ): {len(bad)}, без рабочих фото (сняты с наличия): {dropped}", bad[:5])
 
 
 def check_pics(urls):
