@@ -250,7 +250,7 @@ def clean_brand(b):
 
 
 # Бренды, которые Пром не узнаёт в написании ASG
-BRAND_ALIAS = {"G-PARD": "GPARD"}
+BRAND_ALIAS = {}  # G-Pard: в справочнике Прома нет ни G-Pard, ни GPARD — оставляем как у ASG
 
 
 def retail(cost, rrp, markup=None):
