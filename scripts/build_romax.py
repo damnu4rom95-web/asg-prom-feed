@@ -2,8 +2,10 @@
 и собирает YML-фид для автоимпорта Prom.ua по тем же правилам, что и ASG.
 Готовый фид для Прома: https://raw.githubusercontent.com/damnu4rom95-web/asg-prom-feed/feed-romax/romax.yml
 
-Секрет (Settings → Secrets and variables → Actions → Secrets):
-  ROMAX_XML_URL — ссылка на выгрузку из кабинета Romax (в ней закупочные цены, поэтому только в секретах).
+Секреты (Settings → Secrets and variables → Actions → Secrets):
+  ROMAX_XML_URL — выгрузка «Rovex — Prom (закупка, GitHub)»: закупочные цены, поэтому только в секретах.
+  ROMAX_RRP_URL — выгрузка «Rovex — РРЦ (GitHub)»: те же товары с РРЦ.
+Цена на Проме = РРЦ Romax; в фид идут только товары со скидкой от РРЦ не меньше ROMAX_MIN_DISCOUNT (30%).
 Переменные (там же → Variables), все необязательные:
   ROMAX_SECTIONS  главные разделы Romax через запятую (по умолчанию все)
   PROM_LIMIT      лимит товаров пакета Прома (по умолчанию 10000)
@@ -24,8 +26,9 @@ import texts  # noqa: E402
 
 URL = os.environ.get("ROMAX_XML_URL", "").strip()
 RRP_URL = os.environ.get("ROMAX_RRP_URL", "").strip()  # вторая выгрузка Romax: те же товары с РРЦ
-# Наценка для всех поставщиков (Андрей, 12.12.2026): +50% к закупке на всё, без порогов, цена до …9
-MARKUP = float(os.environ.get("MARKUP_PERCENT") or 50)
+# Romax (Андрей, 12.12.2026): продаём по РРЦ Romax и только товары, где закупка дешевле РРЦ хотя бы на 30%.
+# Наценка +50% (общее правило) здесь не годится: у Romax скидка от РРЦ ~20–25%, +50% выходит дороже рынка.
+MIN_DISCOUNT = float(os.environ.get("ROMAX_MIN_DISCOUNT") or 30)  # %, скидка от РРЦ не меньше
 SECTIONS = {s.strip().lower() for s in (os.environ.get("ROMAX_SECTIONS") or "").split(",") if s.strip()}
 PROM_LIMIT = int(os.environ.get("PROM_LIMIT") or 10000)
 PROM_OWN = int(os.environ.get("PROM_OWN") or 600)  # 449 своих товаров + запас
@@ -74,12 +77,10 @@ def no_box(name):
     return re.sub(r"\s{2,}", " ", _BOX.sub("", name or "")).strip(" -,")
 
 
-def retail(cost):
-    price = cost * (1 + MARKUP / 100)
-    price = math.ceil(price)
-    if price % 10 != 9:
-        price = price - price % 10 + 9
-    return price
+def load_rrp():
+    if not RRP_URL:
+        sys.exit("Не задан секрет ROMAX_RRP_URL (выгрузка Romax с РРЦ)")
+    return {off.get("id", ""): num(text(off, "price")) for off in ET.fromstring(download(RRP_URL)).iter("offer")}
 
 
 def num(v):
@@ -165,6 +166,7 @@ def description(lang, name, brand, article, params, desc):
 
 def main():
     root = ET.fromstring(download())
+    rrp = load_rrp()
     cats = {}  # id → (название, родитель)
     for c in root.iter("category"):
         cid = c.get("id") or ""
@@ -197,6 +199,10 @@ def main():
         if not pics:
             stats["без фото"] += 1
             continue
+        r = rrp.get(off.get("id", ""), 0)
+        if r <= 0 or (1 - cost / r) * 100 < MIN_DISCOUNT:
+            stats["скидка от РРЦ < %d%%" % MIN_DISCOUNT] = stats.get("скидка от РРЦ < %d%%" % MIN_DISCOUNT, 0) + 1
+            continue
         if SECTIONS and top.lower() not in SECTIONS:
             stats["не тот раздел"] += 1
             continue
@@ -223,7 +229,7 @@ def main():
             desc_ru = texts.to_ru(desc_ua)
         offers[oid] = {
             "article": article, "brand": clean_brand(text(off, "vendor", "brand")), "cat": cat, "top": top,
-            "price": retail(cost), "qty": max(qty, 0), "pics": pics, "params": params,
+            "price": math.ceil(r), "qty": max(qty, 0), "pics": pics, "params": params,
             "name_ua": no_box(texts.unpack(name_ua)), "name_ru": no_box(texts.unpack(name_ru)), "desc_ua": desc_ua, "desc_ru": desc_ru,
         }
     report = [f"Теги товара в выгрузке Romax: {sorted(fields)}",
@@ -255,8 +261,7 @@ def main():
         used[o["top"]] = used.get(o["top"], 0) + 1
     offers.update(kept)
     write_yml(offers, cats)
-    if RRP_URL:
-        margin_report(costs)
+    margin_report(costs, rrp)
     report += ["По разделам в фиде: " + ", ".join(f"{k} {v}" for k, v in sorted(used.items(), key=lambda x: -x[1])),
                "Итог: " + ", ".join(f"{k}: {v}" for k, v in stats.items())
                + f", в фиде: {len(offers)}, в наличии: {in_stock}, пропало у Romax: {len(kept)}, место на Проме: {room}"]
@@ -265,11 +270,8 @@ def main():
         f.write("\n".join(report) + "\n")
 
 
-def margin_report(costs):
+def margin_report(costs, rrp):
     """Скидка Romax от РРЦ (1 − закупка/РРЦ) по брендам, разделам и группам: где есть смысл продавать по РРЦ."""
-    rrp = {}
-    for off in ET.fromstring(download(RRP_URL)).iter("offer"):
-        rrp[off.get("id", "")] = num(text(off, "price"))
     rows = []
     for oid, (cost, brand, top, cat) in costs.items():
         r = rrp.get(oid, 0)
