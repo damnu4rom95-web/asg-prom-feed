@@ -36,7 +36,18 @@ def main():
     for c in params.get("categories", []):
         L.append(f"  {c.get('id')} | {c.get('title')} | {c.get('quantity')}")
 
-    head, rows = u.pricelist(in_stock=True)
+    try:
+        head, rows = u.pricelist(in_stock=True)
+    except SystemExit as e:
+        L.append(f"\nПРАЙС НЕ ДАЛИ: {e}")
+        st = u.call("/api/storages")
+        L.append(f"Склады, доступные нам: {[(x.get('id'), x.get('name')) for x in st]}")
+        for name in ("utr_probe.txt",):
+            open(os.path.join(OUT, name), "w", encoding="utf-8").write("\n".join(L) + "\n")
+        open(os.path.join(OUT, "utr_price.csv"), "w").write("")
+        open(os.path.join(OUT, "utr_items.json"), "w").write("[]")
+        print("Прайс по API не дали (403), сводка справочников сохранена")
+        return
     L.append(f"\nКолонки прайса: {head}")
     L.append(f"Строк (только в наличии): {len(rows)}")
     with open(os.path.join(OUT, "utr_price.csv"), "w", encoding="utf-8") as f:
