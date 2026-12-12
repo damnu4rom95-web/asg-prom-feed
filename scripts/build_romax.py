@@ -23,10 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import texts  # noqa: E402
 
 URL = os.environ.get("ROMAX_XML_URL", "").strip()
-# Наценка для всех поставщиков (Андрей, 12.12.2026): закупка до 500 грн → +65%, от 500 грн → +35%, цена до …9
-LOW_LIMIT = float(os.environ.get("LOW_COST_LIMIT") or 500)
-LOW_MARKUP = float(os.environ.get("LOW_MARKUP_PERCENT") or 65)
-MARKUP = float(os.environ.get("MARKUP_PERCENT") or 35)
+# Наценка для всех поставщиков (Андрей, 12.12.2026): +50% к закупке на всё, без порогов, цена до …9
+MARKUP = float(os.environ.get("MARKUP_PERCENT") or 50)
 SECTIONS = {s.strip().lower() for s in (os.environ.get("ROMAX_SECTIONS") or "").split(",") if s.strip()}
 PROM_LIMIT = int(os.environ.get("PROM_LIMIT") or 10000)
 PROM_OWN = int(os.environ.get("PROM_OWN") or 600)  # 449 своих товаров + запас
@@ -39,8 +37,36 @@ CAT_BASE = 910000000  # id групп Romax сдвинуты, чтобы не п
 BRAND_ALIAS = {}  # бренды, которые Пром пишет по-другому: {"НАПИСАНИЕ ROMAX": "как на Проме"}
 
 
+_RU_UA = {}
+for _ua, _ru in texts._DICT.items():
+    if _ru and " " not in _ru:
+        _RU_UA.setdefault(_ru.lower(), _ua)
+
+
+def to_ua(t):
+    """Пословный перевод рус → укр по тому же словарю (обратно); неизвестные слова остаются."""
+    def rep(m):
+        w = m.group(0)
+        r = _RU_UA.get(w.lower())
+        if not r:
+            return w
+        if w.isupper() and len(w) > 1:
+            return r.upper()
+        return r[0].upper() + r[1:] if w[0].isupper() else r
+    return re.sub(r"[А-Яа-яЁёІіЇїЄєҐґ'’]+", rep, t or "")
+
+
+def cut(t, n=2500):
+    """Описание не длиннее n знаков, по концу предложения: иначе фид не влезает в GitHub."""
+    if len(t) <= n:
+        return t
+    t = t[:n]
+    i = max(t.rfind(". "), t.rfind(".\n"))
+    return t[: i + 1] if i > n // 2 else t
+
+
 def retail(cost):
-    price = cost * (1 + (LOW_MARKUP if cost < LOW_LIMIT else MARKUP) / 100)
+    price = cost * (1 + MARKUP / 100)
     price = math.ceil(price)
     if price % 10 != 9:
         price = price - price % 10 + 9
@@ -172,21 +198,22 @@ def main():
             k, v = (p.get("name") or "").strip(), (p.text or "").strip()
             if k and v and k not in ("Код запчасти", "Производитель"):
                 params.append((k, v + (f" {p.get('unit')}" if p.get("unit") else "")))
-        name_ua = text(off, "name_ua", "name")
-        name_ru = text(off, "name")
-        if not name_ru or name_ru == name_ua:  # у Romax русского названия нет — переводим по словарю
-            name_ru = texts.to_ru(name_ua)
-        desc_ua = strip_html(text(off, "description_ua", "description"))
-        desc_ru = strip_html(text(off, "description"))
-        if not desc_ru or desc_ru == desc_ua:
+        # У Romax в выгрузке для Прома название и описание бывают только на одном языке: второй переводим по словарю
+        name_ru, name_ua = text(off, "name"), text(off, "name_ua")
+        if not name_ua or name_ua == name_ru:
+            name_ua = to_ua(name_ru)
+        desc_ru, desc_ua = cut(strip_html(text(off, "description"))), cut(strip_html(text(off, "description_ua")))
+        if not desc_ua or desc_ua == desc_ru:
+            desc_ua = to_ua(desc_ru)
+        if not desc_ru:
             desc_ru = texts.to_ru(desc_ua)
         offers[oid] = {
             "article": article, "brand": clean_brand(text(off, "vendor", "brand")), "cat": cat, "top": top,
             "price": retail(cost), "qty": max(qty, 0), "pics": pics, "params": params,
             "name_ua": texts.unpack(name_ua), "name_ru": texts.unpack(name_ru), "desc_ua": desc_ua, "desc_ru": desc_ru,
         }
-    print("Теги товара в выгрузке Romax:", sorted(fields))
-    print("Разделы Romax (всего товаров):", sorted(tops.items(), key=lambda x: -x[1]))
+    report = [f"Теги товара в выгрузке Romax: {sorted(fields)}",
+              "Разделы Romax (с ценой, всего): " + ", ".join(f"{k} {v}" for k, v in sorted(tops.items(), key=lambda x: -x[1]))]
     if not offers:
         sys.exit("После фильтров не осталось ни одного товара, фид не обновляю")
 
@@ -204,9 +231,9 @@ def main():
     # Потолок пакета Прома: свои товары + ASG + Romax не больше лимита.
     asg = prom_count(ASG)
     room = max(PROM_LIMIT - PROM_OWN - asg - len(kept), 0)
-    print(f"Лимит Прома {PROM_LIMIT}: своих с запасом {PROM_OWN}, ASG {asg}, пропавших Romax {len(kept)} → места {room}")
+    report.append(f"Лимит Прома {PROM_LIMIT}: своих с запасом {PROM_OWN}, ASG {asg}, пропавших Romax {len(kept)} → места {room}")
     if len(offers) > room:
-        print(f"Не влезло, отрезаны самые дешёвые: {len(offers) - room}")
+        report.append(f"Не влезло, отрезаны самые дешёвые: {len(offers) - room}")
         offers = dict(sorted(offers.items(), key=lambda x: -x[1]["price"])[:room])
     in_stock = sum(1 for o in offers.values() if o["qty"] > 0)
     used = {}
@@ -214,9 +241,12 @@ def main():
         used[o["top"]] = used.get(o["top"], 0) + 1
     offers.update(kept)
     write_yml(offers, cats)
-    print("По разделам в фиде:", sorted(used.items(), key=lambda x: -x[1]))
-    print("Итог:", ", ".join(f"{k}: {v}" for k, v in stats.items()),
-          f", в фиде: {len(offers)}, в наличии: {in_stock}, пропало у Romax: {len(kept)}")
+    report += ["По разделам в фиде: " + ", ".join(f"{k} {v}" for k, v in sorted(used.items(), key=lambda x: -x[1])),
+               "Итог: " + ", ".join(f"{k}: {v}" for k, v in stats.items())
+               + f", в фиде: {len(offers)}, в наличии: {in_stock}, пропало у Romax: {len(kept)}, место на Проме: {room}"]
+    print("\n".join(report))
+    with open(os.path.join(os.path.dirname(OUT) or ".", "romax_report.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(report) + "\n")
 
 
 def cat_id(cid):
