@@ -35,6 +35,7 @@ MIN_STOCK = int(os.environ.get("MIN_STOCK") or 1)
 RESERVE = int(os.environ.get("STOCK_RESERVE") or 0)
 ROUND_TO_9 = (os.environ.get("ROUND_TO_9") or "1") == "1"
 MIN_PRICE = float(os.environ.get("MIN_PRICE") or 0)  # цена на Проме (с наценкой) не ниже, грн
+BATTERY_MARKUP = float(os.environ.get("BATTERY_MARKUP_PERCENT") or 25)  # аккумуляторы, %
 LOW_LIMIT = float(os.environ.get("LOW_PRICE_LIMIT") or 0)  # закупка дешевле этого —
 LOW_MARKUP = float(os.environ.get("LOW_MARKUP_PERCENT") or 65)  # — наценка выше, %
 ONLY_OE_PARTS = (os.environ.get("ONLY_OE_PARTS") or "1") == "1"  # запчасти и фильтры только оригинал
@@ -329,6 +330,8 @@ def main():
             "brand": clean_brand(str(pick(it, "brand", "producer", "manufacturer", "vendor", default=""))),
             "cat": str(pick(it, "category_id", "categoryId", "category", default="")),
             "price": retail(cost, rrp) if cost > 0 else 0,
+            "cost": cost,
+            "rrp": rrp,
             "qty": max(qty, 0),
             "desc": desc,
             "pics": [],
@@ -368,6 +371,10 @@ def main():
             if top_of(o["cat"]) in PARTS_TOPS and o["brand"].upper().strip() not in OE_BRANDS:
                 removed[oid] = offers.pop(oid)
         print(f"Аналоговые запчасти и фильтры убраны: {len(removed)}")
+    # Андрей 12.12: аккумуляторы +25% (конкуренты дешевле), остальное +MARKUP
+    for o in offers.values():
+        if o["cost"] > 0 and top_of(o["cat"]) == "Акумуляторні батареї":
+            o["price"] = retail(o["cost"], o["rrp"], BATTERY_MARKUP)
     tops = {}
     for o in offers.values():
         t = top_of(o["cat"])
