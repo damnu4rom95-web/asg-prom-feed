@@ -61,9 +61,15 @@ def main():
         write(lines, [])
         return
 
+    # МРЦ у ASG есть только у части товаров (в основном масла); у остальных за РРЦ берём «Базову ціну» ASG
+    base_field = next((k for k in price_keys if "базов" in str(titles.get(k, "")).lower()), "")
+    lines.append(f"Где МРЦ нет, за РРЦ берётся: {base_field} «{titles.get(base_field, '')}»")
     rows = []
     for it in items:
         cost, rrp = bf.num(it.get(cost_field)), bf.num(it.get(rrp_field))
+        src = "МРЦ"
+        if rrp <= 0 and base_field:
+            rrp, src = bf.num(it.get(base_field)), "Базова"
         if cost <= 0 or rrp <= 0:
             continue
         qty = int(sum(bf.num(str(it.get(k)).replace(">", "").replace("<", "")) for k in stock_fields))
@@ -73,10 +79,11 @@ def main():
             "brand": bf.clean_brand(str(bf.pick(it, "brand", "producer", "manufacturer", "vendor", default=""))) or "Без бренду",
             "article": str(bf.pick(it, "article", "articul", "code", "sku", default="")).strip(),
             "name": str(bf.pick(it, "name", "title", "product_name", default="")).strip(),
-            "top": top_of(cat), "cat": cats.get(cat, ("", ""))[0],
+            "top": top_of(cat), "cat": cats.get(cat, ("", ""))[0], "src": src,
         })
     good = [r for r in rows if r["d"] >= MIN_DISCOUNT]
     lines += ["", f"Позиций с закупкой и РРЦ: {len(rows)}, из них в наличии в Одессе: {sum(1 for r in rows if r['qty'] > 0)}",
+              f"РРЦ из МРЦ: {sum(1 for r in rows if r['src'] == 'МРЦ')}, из Базовой цены: {sum(1 for r in rows if r['src'] != 'МРЦ')}",
               f"Скидка от РРЦ ≥30%: {len(good)} (в наличии в Одессе: {sum(1 for r in good if r['qty'] > 0)}), "
               f"≥25%: {sum(1 for r in rows if r['d'] >= 0.25)}",
               f"Из ≥30%: РРЦ от 500 грн {sum(1 for r in good if r['rrp'] >= 500)}, от 1000 грн {sum(1 for r in good if r['rrp'] >= 1000)}", ""]
@@ -108,10 +115,10 @@ def write(lines, good):
     with open(os.path.join(OUT, "asg_rrp30.csv"), "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(["Артикул", "Бренд", "Название", "Главная группа", "Группа", "РРЦ, грн", "Скидка от РРЦ, %",
-                    "Остаток Одесса"])
+                    "Остаток Одесса", "РРЦ взята из"])
         for r in good:
             w.writerow([r["article"], r["brand"], r["name"], r["top"], r["cat"], f"{r['rrp']:.0f}",
-                        f"{r['d'] * 100:.0f}", r["qty"]])
+                        f"{r['d'] * 100:.0f}", r["qty"], r["src"]])
     pass  # в лог ничего: репозиторий открытый
 
 
