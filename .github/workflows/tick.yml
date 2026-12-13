@@ -21,7 +21,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for wf in feed.yml romax.yml bm.yml; do
+          for wf in feed.yml romax.yml bm.yml at.yml; do
             for try in 1 2 3; do
               if gh api -X POST "repos/${{ github.repository }}/actions/workflows/$wf/dispatches" -f ref=main; then
                 echo "Запущен $wf"; break
