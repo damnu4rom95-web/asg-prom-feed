@@ -1,7 +1,9 @@
 name: Общий фид для Prom (ASG + Romax + BM Parts)
 
 # Пром в автообновлении держит одну ссылку, поэтому склеиваем всех поставщиков в один файл.
-# Пересобирается сам после каждой сборки фида ASG, Romax или BM Parts.
+# Пересобирается сам после каждой сборки фида поставщика, а также из tick.yml через 15 мин
+# после запуска сборок: если фид поставщика устарел (> 9 ч) или пропал, его товары
+# в общем фиде становятся «нет в наличии» (защита от заказов того, чего нет).
 on:
   workflow_run:
     workflows: ["Фид ASG для Prom", "Фид Romax для Prom", "Фид BM Parts для Prom"]
@@ -28,9 +30,10 @@ jobs:
           git fetch -q origin feed && git show FETCH_HEAD:prom.yml > prom.yml || true
           git fetch -q origin feed-romax && git show FETCH_HEAD:romax.yml > romax.yml || true
           git fetch -q origin feed-bm && git show FETCH_HEAD:bm.yml > bm.yml || true
+          git fetch -q origin feed-all && git show FETCH_HEAD:all.yml > prev_all.yml || true
 
       - name: Склеить
-        run: mkdir -p out && python scripts/combine_feeds.py out/all.yml prom.yml romax.yml bm.yml
+        run: mkdir -p out && python scripts/combine_feeds.py out/all.yml prom.yml romax.yml bm.yml --prev prev_all.yml
 
       - name: Опубликовать в ветку feed-all
         run: |

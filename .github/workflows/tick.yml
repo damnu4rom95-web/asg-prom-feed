@@ -29,3 +29,15 @@ jobs:
               echo "Повтор $wf ($try)"; sleep 15
             done
           done
+
+      # Страховка: даже если все сборки упали, общий фид пересоберётся,
+      # и товары поставщиков с устаревшими данными уйдут в «нет в наличии».
+      - name: Через 15 минут пересобрать общий фид
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep 900
+          for try in 1 2 3; do
+            gh api -X POST "repos/${{ github.repository }}/actions/workflows/combine.yml/dispatches" -f ref=main && break
+            sleep 15
+          done
