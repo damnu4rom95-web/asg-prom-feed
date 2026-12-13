@@ -58,6 +58,22 @@ BRAND_ALIAS = {"MERCEDES": "Mercedes-Benz", "KROON OIL": "Kroon-Oil", "LIQUI MOL
                "ENERGIZER": "Energizer", "EXTREME": "Extreme", "MITSUBISHI": "Mitsubishi", "TOYOTA": "Toyota",
                "RENAULT": "Renault", "NISSAN": "Nissan", "HONDA": "Honda", "MAZDA": "Mazda", "SUBARU": "Subaru",
                "SUZUKI": "Suzuki", "FORD": "Ford", "CHERY": "Chery", "MOBIS": "Hyundai/Kia (Mobis)"}
+# Свой словарь укр → рус для названий Автотехникса поверх общего
+for _fn in ("ua_ru_bm.txt", "ua_ru_at.txt"):
+    with open(os.path.join(DATA, _fn), encoding="utf-8") as _f:
+        for _l in _f:
+            if "=" in _l and not _l.startswith("#"):
+                _k, _v = _l.rstrip("\n").split("=", 1)
+                texts._DICT[_k.strip().lower()] = _v.strip()
+
+
+def ru_name(ua):
+    """Перевод названия + согласование рода после «Масло …» («Масло трансмиссионная» → «…ое»)."""
+    r = texts.to_ru(ua)
+    r = re.sub(r"\b(Масло|масло) (\w+?)(ая|яя)\b", lambda m: f"{m.group(1)} {m.group(2)}{'ое' if m.group(3) == 'ая' else 'ее'}", r)
+    return r
+
+
 OEM_NAME = {"MOBIS": "Hyundai/Kia", "PSA": "PSA (Peugeot/Citroen)", "VAG": "VAG (VW/Audi/Skoda/Seat)",
             "GM": "GM (Opel/Chevrolet)", "MOPAR": "Mopar (Chrysler/Jeep/Fiat)"}
 BRAND_ALIAS["MOBIS"] = "Mobis"
@@ -232,7 +248,9 @@ def make_name(desc, brand, code, oem):
     parts = [desc]
     if b and b.lower() not in desc.lower():
         parts.append(b)
-    if code and code.replace(" ", "").lower() not in desc.replace(" ", "").lower():
+    # у масел/химии «код» бывает служебный («5W30 SU TR K 1L») — его не ставим
+    junk = not oem and code.count(" ") >= 2
+    if code and not junk and code.replace(" ", "").lower() not in desc.replace(" ", "").lower():
         parts.append(code)
     return " ".join(parts)
 
@@ -294,7 +312,7 @@ def main():
         if oid in offers:
             continue
         name_ua = fit_name(texts.nobox(make_name(inf["desc"] or p["name"], p["brand"], code, oem)))
-        name_ru = fit_name(texts.nobox(texts.to_ru(name_ua)))
+        name_ru = fit_name(texts.nobox(ru_name(name_ua)))
         offers[oid] = {"article": code, "brand": brand, "cat": groups[inf["grp"]], "group": inf["grp"],
                        "cost": p["cost"], "rrp": inf["retail"], "qty": p["qty"], "pics": ph,
                        "price": our_price(p["cost"], markup_for(rules, inf["grp"], p["brand"]), inf["retail"]),

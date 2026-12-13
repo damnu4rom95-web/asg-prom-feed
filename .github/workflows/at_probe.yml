@@ -1,10 +1,10 @@
-name: Автотехникс — пробная выгрузка
+name: Автотехникс — пробная сборка и сверка с Промом
 
 on:
   workflow_dispatch:
   push:
     branches: [claude/project-thread-yhu98o]
-    paths: [scripts/at_probe.py, scripts/at_api.py, scripts/build_at.py, scripts/at_rules.py, data/at_markup.csv, .github/workflows/at_probe.yml]
+    paths: [scripts/at_probe.py, scripts/at_api.py, scripts/build_at.py, scripts/at_rules.py, data/at_markup.csv, data/ua_ru_at.txt, scripts/at_market.py, .github/workflows/at_probe.yml]
 
 permissions:
   contents: write
@@ -12,7 +12,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -31,6 +31,8 @@ jobs:
         run: |
           mkdir -p out
           python scripts/build_at.py out/at.yml none.yml asg.yml romax.yml bm.yml 2>&1 | tee out/build_log.txt | grep -E '^(Итог|В фиде|По группам|Оригиналов|Фото|Группа)' || true
+      - name: Сверка цен с Промом
+        run: python scripts/at_market.py out/at_cost.csv out 400 | grep -v '^\[' || true
       # В прайсе закупка, репозиторий открытый: публикуем только зашифрованно
       - name: Зашифровать и опубликовать в ветку reports-at
         if: always()
