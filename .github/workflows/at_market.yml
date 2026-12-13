@@ -1,10 +1,9 @@
-name: Автотехникс — пробная сборка и сверка с Промом
+name: Автотехникс — сверка цен с Промом
 
+# Запуск вручную раз в месяц: Actions → «Автотехникс — сверка цен с Промом» → Run workflow.
+# Отчёт с закупкой шифруется ключом data/at_probe_key.pub.pem (закрытый ключ у Claude в треде; для нового треда ключ заменить).
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-yhu98o]
-    paths: [scripts/at_probe.py, scripts/at_api.py, scripts/build_at.py, scripts/at_rules.py, data/at_markup.csv, data/ua_ru_at.txt, scripts/at_market.py, .github/workflows/at_probe.yml]
 
 permissions:
   contents: write
@@ -23,7 +22,7 @@ jobs:
           git fetch -q origin feed && git show FETCH_HEAD:prom.yml > asg.yml || true
           git fetch -q origin feed-romax && git show FETCH_HEAD:romax.yml > romax.yml || true
           git fetch -q origin feed-bm && git show FETCH_HEAD:bm.yml > bm.yml || true
-      - name: Пробная сборка фида
+      - name: Сборка фида (только для сверки, не публикуется)
         env:
           AT_LOGIN: ${{ secrets.AT_LOGIN }}
           AT_PASSWORD: ${{ secrets.AT_PASSWORD }}
