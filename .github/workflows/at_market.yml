@@ -1,0 +1,50 @@
+name: Автотехникс — сверка цен с Промом
+
+# Запуск вручную раз в месяц: Actions → «Автотехникс — сверка цен с Промом» → Run workflow.
+# Отчёт с закупкой шифруется ключом data/at_probe_key.pub.pem (закрытый ключ у Claude в треде; для нового треда ключ заменить).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Фиды других поставщиков
+        run: |
+          git fetch -q origin feed && git show FETCH_HEAD:prom.yml > asg.yml || true
+          git fetch -q origin feed-romax && git show FETCH_HEAD:romax.yml > romax.yml || true
+          git fetch -q origin feed-bm && git show FETCH_HEAD:bm.yml > bm.yml || true
+      - name: Сборка фида (только для сверки, не публикуется)
+        env:
+          AT_LOGIN: ${{ secrets.AT_LOGIN }}
+          AT_PASSWORD: ${{ secrets.AT_PASSWORD }}
+          AT_COST_CSV: out/at_cost.csv
+        run: |
+          mkdir -p out
+          python scripts/build_at.py out/at.yml none.yml asg.yml romax.yml bm.yml 2>&1 | tee out/build_log.txt | grep -E '^(Итог|В фиде|По группам|Оригиналов|Фото|Группа)' || true
+      - name: Сверка цен с Промом
+        run: python scripts/at_market.py out/at_cost.csv out 400 | grep -v '^\[' || true
+      # В прайсе закупка, репозиторий открытый: публикуем только зашифрованно
+      - name: Зашифровать и опубликовать в ветку reports-at
+        if: always()
+        run: |
+          mkdir -p out && cd out
+          tar czf report.tgz * && find . -type f ! -name report.tgz -delete
+          openssl rand -hex 32 > k.txt
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in report.tgz -out report.tgz.enc -pass file:k.txt
+          openssl pkeyutl -encrypt -pubin -inkey ../data/at_probe_key.pub.pem -in k.txt -out k.enc
+          rm k.txt report.tgz
+          git init -q -b reports-at
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add report.tgz.enc k.enc
+          git commit -q -m "Пробная выгрузка Автотехникс (зашифрована) $(TZ=Europe/Kiev date '+%F %H:%M')"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" reports-at
