@@ -164,6 +164,29 @@ def photos(brands):
     return out
 
 
+ID_MAX = 25  # Пром: vendorCode не длиннее 25 символов
+
+
+def make_id(article, brand, seen):
+    """BM-<артикул>, не длиннее 25 символов; повтор артикула у другого бренда → суффикс бренда."""
+    art = re.sub(r"[^0-9A-Za-z.\-]", "", article)
+    oid = (PREFIX + art)[:ID_MAX]
+    if oid in seen:
+        suf = "-" + re.sub(r"[^0-9A-Za-z]", "", brand)[:4].upper()
+        oid = (PREFIX + art)[:ID_MAX - len(suf)] + suf
+    n = 2
+    while oid in seen:
+        suf = f"-{n}"
+        oid = (PREFIX + art)[:ID_MAX - len(suf)] + suf
+        n += 1
+    seen[oid] = 1
+    return oid
+
+
+# Рекламные материалы BM Parts (баннеры и т.п.) — не товары
+_NOT_GOODS = re.compile(r"^\s*(банер|баннер|banner)", re.I)
+
+
 def fit_name(n):
     n = re.sub(r"\s+", " ", n).strip()
     if len(n) <= NAME_MAX:
@@ -212,6 +235,8 @@ def main():
             continue
         path = paths.get(it.get("node"), "")
         grp = bm_rules.group_of(path, it.get("brand"))
+        if grp and (_NOT_GOODS.search(it.get("name") or "") or _NOT_GOODS.search(it.get("article") or "")):
+            grp = None  # баннеры BM Parts: не товар
         if not grp:
             stats["аналоги/не наше"] += 1
             continue
@@ -237,9 +262,7 @@ def main():
             continue
         brand = clean_brand(it.get("brand"))
         article = (it.get("article") or "").strip()
-        base = PREFIX + re.sub(r"[^0-9A-Za-z.\-]", "", article)[:40]
-        oid = base if base not in seen_art else f"{base}-{re.sub(r'[^0-9A-Za-z]', '', brand)[:6].upper()}"
-        seen_art[oid] = 1
+        oid = make_id(article, brand, seen_art)
         name_ua = fit_name(texts.nobox(fix_mixed(it.get("name") or "")))
         name_ru = fit_name(texts.nobox(texts.to_ru(name_ua)))
         cat = groups[grp]
@@ -253,7 +276,8 @@ def main():
         try:
             for off in ET.parse(PREV).getroot().iter("offer"):
                 oid = off.get("id", "")
-                if oid.startswith(PREFIX) and oid not in offers:
+                # id длиннее 25 Пром не принял (баннеры 12.12): на Проме их нет, не тащим дальше
+                if oid.startswith(PREFIX) and oid not in offers and len(oid) <= ID_MAX:
                     kept[oid] = off
         except ET.ParseError:
             print("Прошлый фид не читается")
