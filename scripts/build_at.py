@@ -241,7 +241,7 @@ def clean_brand(b):
     return BRAND_ALIAS.get(b.upper(), b)
 
 
-def make_name(desc, brand, code, oem):
+def make_name(desc, brand, code, oem, grp=""):
     """«Олива моторна 8100 X-clean+ 5W-30 5л Motul 106377»; у оригиналов «… Toyota (оригінал) 04152-YZZA1»."""
     desc = re.sub(r"\s+", " ", desc or "").strip()
     b = OEM_NAME.get(brand.upper(), clean_brand(brand)) if oem else clean_brand(brand)
@@ -249,10 +249,11 @@ def make_name(desc, brand, code, oem):
     if b and b.lower() not in desc.lower():
         parts.append(b)
     # у масел/химии «код» бывает служебный («5W30 SU TR K 1L») — его не ставим
-    junk = not oem and code.count(" ") >= 2
+    junk = grp in ("Масла", "Жидкости", "Автохимия и уход") and code.count(" ") >= 2
     if code and not junk and code.replace(" ", "").lower() not in desc.replace(" ", "").lower():
         parts.append(code)
-    return " ".join(parts)
+    n = " ".join(parts)
+    return n[:1].upper() + n[1:]
 
 
 def _load_unknown():
@@ -311,7 +312,7 @@ def main():
         oid = (PREFIX + re.sub(r"[^0-9A-Za-z.\-]", "", no.replace(" ", "-")))[:25]
         if oid in offers:
             continue
-        name_ua = fit_name(texts.nobox(make_name(inf["desc"] or p["name"], p["brand"], code, oem)))
+        name_ua = fit_name(texts.nobox(make_name(inf["desc"] or p["name"], p["brand"], code, oem, inf["grp"])))
         name_ru = fit_name(texts.nobox(ru_name(name_ua)))
         offers[oid] = {"article": code, "brand": brand, "cat": groups[inf["grp"]], "group": inf["grp"],
                        "cost": p["cost"], "rrp": inf["retail"], "qty": p["qty"], "pics": ph,
