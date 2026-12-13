@@ -1,0 +1,41 @@
+name: Автотехникс — пробная выгрузка
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-yhu98o]
+    paths: [scripts/at_probe.py, scripts/at_api.py, .github/workflows/at_probe.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Выгрузить и посмотреть
+        env:
+          AT_LOGIN: ${{ secrets.AT_LOGIN }}
+          AT_PASSWORD: ${{ secrets.AT_PASSWORD }}
+        run: python scripts/at_probe.py out | grep -E '^(Вход|roles|Прайс|Строк|ERR|OK|Готово)' || true
+      # В прайсе закупка, репозиторий открытый: публикуем только зашифрованно
+      - name: Зашифровать и опубликовать в ветку reports-at
+        if: always()
+        run: |
+          mkdir -p out && cd out
+          tar czf report.tgz * && find . -type f ! -name report.tgz -delete
+          openssl rand -hex 32 > k.txt
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in report.tgz -out report.tgz.enc -pass file:k.txt
+          openssl pkeyutl -encrypt -pubin -inkey ../data/at_probe_key.pub.pem -in k.txt -out k.enc
+          rm k.txt report.tgz
+          git init -q -b reports-at
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add report.tgz.enc k.enc
+          git commit -q -m "Пробная выгрузка Автотехникс (зашифрована) $(TZ=Europe/Kiev date '+%F %H:%M')"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" reports-at
