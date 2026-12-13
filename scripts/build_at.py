@@ -50,7 +50,7 @@ PREV = sys.argv[2] if len(sys.argv) > 2 else ""
 OTHERS = sys.argv[3:]
 
 # Как бренды Автотехникса пишутся в справочнике Прома (дополняется по отчёту импорта)
-BRAND_ALIAS = {"MERCEDES": "Mercedes-Benz", "KROON OIL": "Kroon-Oil", "LIQUI MOLY": "Liqui Moly",
+BRAND_ALIAS = {"MERCEDES": "Mercedes-Benz", "MAGNETI": "Magneti Marelli", "VICT_REINZ": "Victor Reinz", "KROON OIL": "Kroon-Oil", "LIQUI MOLY": "Liqui Moly",
                "WYNN'S": "Wynn's", "MOTUL": "Motul", "CASTROL": "Castrol", "MOBIL": "Mobil", "TOTAL": "Total",
                "ARAL": "Aral", "YATO": "Yato", "OSRAM": "Osram", "PHILIPS": "Philips", "BOSCH": "Bosch",
                "NEOLUX": "Neolux", "NARVA": "Narva", "VALEO": "Valeo", "HELLA": "Hella", "VARTA": "Varta",
