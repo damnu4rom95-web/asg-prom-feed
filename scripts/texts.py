@@ -165,33 +165,122 @@ def _facts(lang, name, desc):
     return f
 
 
-def description(lang, name, brand, article, cat, desc, top=""):
+# Бренды автопроизводителей: их запчасти — оригинал
+_OEM = {"BMW", "MINI", "PSA", "PEUGEOT", "CITROEN", "VAG", "VW", "VOLKSWAGEN", "AUDI", "SKODA", "SEAT", "MERCEDES",
+        "MERCEDES-BENZ", "MB", "FORD", "TOYOTA", "LEXUS", "HYUNDAI", "KIA", "HYUNDAI/KIA", "MOBIS", "RENAULT", "NISSAN",
+        "OPEL", "GM", "GENERAL MOTORS", "HONDA", "MAZDA", "MITSUBISHI", "SUBARU", "SUZUKI", "VOLVO", "LAND ROVER",
+        "JAGUAR", "FIAT", "CHRYSLER", "MOPAR", "PORSCHE", "INFINITI", "CHEVROLET", "DACIA", "ALFA ROMEO", "JEEP"}
+
+# Оформление «вариант C» (выбран Андреем 14.12, проверен на Проме: таблицы с заливкой и inline-стили Пром оставляет)
+_INK, _ACC, _GREY = "#1d2939", "#f79009", "#e4e7ec"
+
+
+def _pairs(text):
+    """«Місткість: 1 л, Пляшка , Специфікація: AF Alu , Специфікація: AS» → [(Місткість, 1 л, Пляшка), (Специфікація, AF Alu, AS)]."""
+    parts = [x.strip() for x in re.split(r"\s,\s|\n", text or "") if x.strip()]
+    if len(parts) < 2 or sum(1 for x in parts if re.match(r"[^:]{2,40}:\s*\S", x)) < len(parts) / 2:
+        return []
+    rows, last = {}, None
+    for x in parts:
+        m = re.match(r"([^:]{2,40}):\s*(.+)", x)
+        if m:
+            last = m.group(1).strip()
+            rows.setdefault(last, []).append(m.group(2).strip(" ,"))
+        elif last:
+            rows[last].append(x.strip(" ,"))
+    return [(k, ", ".join(dict.fromkeys(v))[:300]) for k, v in rows.items()]
+
+
+def card(lang, title, chips, lead, rows, about, tip, feats, q=""):
+    """HTML описания: тёмная шапка, 4 плитки, текст, таблица характеристик, описание, блок-подсказка, преимущества."""
     ua = lang == "ua"
-    t = kind(name) or top_kind(lang, top, "") or ""
-    tcap = t[:1].upper() + t[1:]
-    rows = [("Тип товару" if ua else "Тип товара", tcap), ("Бренд", brand), ("Артикул", article)]
-    rows += _facts(lang, name, desc)
-    intro = (f"<p><b>{_p(name)}</b> — {_p(t.lower() or 'товар')} від бренду <b>{_p(brand)}</b>. "
-             f"Товар у наявності на складі в Одесі, ціна та наявність оновлюються щодня.</p>") if ua else \
-            (f"<p><b>{_p(name)}</b> — {_p(t.lower() or 'товар')} от бренда <b>{_p(brand)}</b>. "
-             f"Товар в наличии на складе в Одессе, цена и наличие обновляются ежедневно.</p>")
-    out = [f"<h2>{_p(name)}</h2>", intro, "<h3>" + ("Характеристики" if ua else "Характеристики") + "</h3>",
-           "<table><tbody>"]
-    out += [f"<tr><td><b>{k}</b></td><td>{_p(v)}</td></tr>" for k, v in rows if v]
-    out.append("</tbody></table>")
-    if desc and desc.strip() not in ("#", "-"):
-        body = desc if ua else to_ru(desc)
-        out.append("<h3>" + ("Опис та застосування" if ua else "Описание и применение") + "</h3>")
-        out.append(f"<p>{_p(body.strip()).replace(chr(10), '<br>')}</p>")
-    out.append("<h3>" + ("Чому варто купити у нас" if ua else "Почему стоит купить у нас") + "</h3><ul>")
-    pts = (["Актуальна наявність на складі в Одесі", "Допоможемо підібрати по VIN-коду або артикулу",
-            "Швидка відправка по всій Україні", "Перед замовленням звірте артикул — так ви точно отримаєте потрібну деталь"]
-           if ua else
-           ["Актуальное наличие на складе в Одессе", "Поможем подобрать по VIN-коду или артикулу",
-            "Быстрая отправка по всей Украине", "Перед заказом сверьте артикул — так вы точно получите нужную деталь"])
-    out += [f"<li>{x}</li>" for x in pts]
-    out.append("</ul>")
+    td = "padding:8px 10px;border:1px solid " + _GREY
+    out = [f'<table style="width:100%;border-collapse:collapse"><tbody><tr><td style="background:{_INK};color:#ffffff;padding:14px 16px">'
+           f'<span style="color:{_ACC};font-size:12px;letter-spacing:2px"><b>ROVEX · {"АВТОТОВАРИ" if ua else "АВТОТОВАРЫ"}</b></span><br>'
+           f'<span style="font-size:19px;color:#ffffff"><b>{_p(title)}</b></span></td></tr></tbody></table>']
+    chips = [c for c in chips if c][:4]
+    if chips:
+        w = 100 // len(chips)
+        out.append('<table style="width:100%;border-collapse:collapse;margin-top:6px"><tbody><tr>' + "".join(
+            f'<td style="width:{w}%;padding:10px 6px;text-align:center;background:#f2f4f7;border:3px solid #fff;font-size:13px;color:{_INK}"><b>{_p(c)}</b></td>'
+            for c in chips) + "</tr></tbody></table>")
+    out.append(f'<p style="font-size:15px;line-height:1.55;color:#344054">{lead}</p>')
+    head = f'<p style="font-size:16px;color:{_INK};border-bottom:2px solid {_ACC};padding-bottom:4px"><b>%s</b></p>'
+    out.append(head % "ХАРАКТЕРИСТИКИ")
+    out.append('<table style="width:100%;border-collapse:collapse;font-size:14px"><tbody>' + "".join(
+        f'<tr><td style="{td};background:#f9fafb;color:#475467;width:40%">{_p(k)}</td><td style="{td}">{_p(v)}</td></tr>'
+        for k, v in rows if k and v) + "</tbody></table>")
+    if about:
+        out.append(head % ("ОПИС" if ua else "ОПИСАНИЕ"))
+        out.append(f'<p style="font-size:14px;line-height:1.55;color:#344054">{_p(about).replace(chr(10), "<br>")}</p>')
+    q = q or ("Не впевнені, що підійде?" if ua else "Не уверены, что подойдёт?")
+    out.append(f'<table style="width:100%;border-collapse:collapse;margin-top:16px"><tbody><tr><td style="background:{_INK};color:#ffffff;'
+               f'padding:12px 14px;font-size:14px;line-height:1.6"><b><span style="color:{_ACC}">{q}</span></b><br>{_p(tip)}</td></tr></tbody></table>')
+    out.append('<table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:13px;text-align:center"><tbody><tr>' + "".join(
+        f'<td style="padding:10px 4px;border:1px solid {_GREY};color:#344054;text-align:center">{i}<br>{t}</td>' for i, t in feats)
+               + "</tr></tbody></table>")
     return "".join(out)
+
+
+def description(lang, name, brand, article, cat, desc, top="", params=None, odesa=True, translate=True):
+    """Описание товара для Прома (вариант C). Только факты из данных поставщика, без выдуманных свойств."""
+    ua = lang == "ua"
+    name = re.sub(r"\s*,\s*", ", ", name or "").strip(" ,")
+    t = re.sub(r"\s*,\s*", ", ", kind(name) or top_kind(lang, top, "") or "")
+    tcap = t[:1].upper() + t[1:]
+    oem = (brand or "").strip().upper() in _OEM
+    up = (name or "").upper()
+    visc = re.findall(r"\b\d{1,2}W-?\d{2}\b", up)
+    pairs = [] if params else _pairs(desc)
+    about = "" if pairs or not desc or desc.strip() in ("#", "-") else (desc if ua or not translate else to_ru(desc)).strip()
+    if pairs and not ua:
+        pairs = [(to_ru(k), to_ru(v)) for k, v in pairs]
+    rows = [("Тип товару" if ua else "Тип товара", tcap),
+            ("Бренд", f"{brand} ({'оригінал' if ua else 'оригинал'})" if oem else brand), ("Артикул", article)]
+    rows += _facts(lang, name, "" if params else desc)
+    rows += [(k, v) for k, v in (params or [])[:25]]
+    have = {k for k, _ in rows}
+    rows += [(k, v) for k, v in pairs if k not in have][:20]
+    # Плитки: оригинал/бренд, артикул и 2 главных факта
+    facts = dict(rows)
+    chips = [f"{'Оригінал' if ua else 'Оригинал'} {brand}" if oem else brand, article]
+    for k in ("В'язкість", "Вязкость", "Об'єм / вага", "Объем / вес", "Ємність", "Емкость", "Марки авто"):
+        v = facts.get(k) or ""
+        v = v if len(v) <= 24 else v.split(",")[0]
+        if v and len(chips) < 4 and v.upper() != (brand or "").upper():
+            chips.append(v)
+    mk = makes(desc)
+    if len(chips) < 4 and mk and not any("Марки" in k for k, _ in rows):
+        chips.append(" / ".join(m.title() for m in mk[:2]))
+    short = tcap if len(tcap) <= 24 else " ".join(tcap.split(",")[0].split()[:2])
+    if len(chips) < 4 and short and len(short) <= 24:
+        chips.append(short)
+    stock = (("Товар у наявності на складі в Одесі" if odesa else "Товар у наявності") if ua else
+             ("Товар в наличии на складе в Одессе" if odesa else "Товар в наличии"))
+    fluid = bool(visc or oil_kind(lang, name))
+    if oem:
+        lead = (f"{_p(tcap or 'Товар')} — оригінальний товар <b>{_p(brand)}</b>, артикул <b>{_p(article)}</b>. {stock}, ціна та наявність оновлюються кожні 4 години."
+                if ua else
+                f"{_p(tcap or 'Товар')} — оригинальный товар <b>{_p(brand)}</b>, артикул <b>{_p(article)}</b>. {stock}, цена и наличие обновляются каждые 4 часа.")
+    else:
+        lead = (f"{_p(tcap or 'Товар')} від бренду <b>{_p(brand)}</b>, артикул <b>{_p(article)}</b>. {stock}, ціна та наявність оновлюються кожні 4 години."
+                if ua else
+                f"{_p(tcap or 'Товар')} от бренда <b>{_p(brand)}</b>, артикул <b>{_p(article)}</b>. {stock}, цена и наличие обновляются каждые 4 часа.")
+    part = (oem or mk) and not fluid
+    if part:
+        tip = (f"Звірте артикул {article} з каталогом або надішліть VIN-код у чат — перевіримо, чи підходить деталь до вашого авто." if ua else
+               f"Сверьте артикул {article} с каталогом или пришлите VIN-код в чат — проверим, подходит ли деталь к вашему авто.")
+    elif fluid:
+        tip = ("Потрібні в'язкість і допуски вказані в сервісній книжці авто. Не впевнені — напишіть нам у чат, підкажемо." if ua else
+               "Нужные вязкость и допуски указаны в сервисной книжке авто. Не уверены — напишите нам в чат, подскажем.")
+    else:
+        tip = ("Напишіть нам у чат на Промі — підкажемо та допоможемо з вибором." if ua else
+               "Напишите нам в чат на Проме — подскажем и поможем с выбором.")
+    feats = [("📦", ("Склад в Одесі" if odesa else "В наявності") if ua else ("Склад в Одессе" if odesa else "В наличии")),
+             ("🔍", "Підбір за VIN" if ua else "Подбор по VIN") if part else ("💬", "Консультація в чаті" if ua else "Консультация в чате"),
+             ("🚚", "Відправка по Україні" if ua else "Отправка по Украине")]
+    q = "" if part or fluid else ("Є питання по товару?" if ua else "Есть вопросы по товару?")
+    return card(lang, name, chips, lead, rows, about, tip, feats, q)
 
 
 def kind(name):
