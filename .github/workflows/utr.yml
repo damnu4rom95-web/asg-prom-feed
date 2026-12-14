@@ -1,0 +1,74 @@
+name: Фид Юник Трейд для Prom
+
+on:
+  schedule:
+    # Основной запуск — tick.yml (GitHub у репо schedule не запускает); cron как запасной
+    - cron: '57 23,3,7,11,15,19 * * *'
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-nljrwb]
+    paths: [scripts/build_utr.py]
+
+permissions:
+  contents: write
+
+concurrency: feed-utr
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Прошлый фид Юник Трейд, кэш категорий и фиды других поставщиков
+        run: |
+          git fetch -q origin feed-utr && git show FETCH_HEAD:utr.yml > prev.yml || true
+          git show FETCH_HEAD:utr_categories.csv > prev_cats.csv 2>/dev/null || true
+          git fetch -q origin feed-bm && git show FETCH_HEAD:bm.yml > bm.yml || true
+          git fetch -q origin feed-at && git show FETCH_HEAD:at.yml > at.yml || true
+          git fetch -q origin feed && git show FETCH_HEAD:prom.yml > asg.yml || true
+          git fetch -q origin feed-romax && git show FETCH_HEAD:romax.yml > romax.yml || true
+
+      - name: Собрать фид
+        env:
+          UTR_LOGIN: ${{ secrets.UTR_LOGIN }}
+          UTR_PASSWORD: ${{ secrets.UTR_PASSWORD }}
+          UTR_MAX: ${{ vars.UTR_MAX }}
+          PROM_LIMIT: ${{ vars.PROM_LIMIT }}
+          PROM_OWN: ${{ vars.PROM_OWN }}
+        run: python scripts/build_utr.py out/utr.yml prev.yml prev_cats.csv asg.yml romax.yml bm.yml at.yml
+
+      - name: Опубликовать в ветку feed-utr
+        run: |
+          cd out
+          git init -q -b feed-utr
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add utr.yml utr_report.txt utr_categories.csv
+          git commit -q -m "Фид Юник Трейд на $(TZ=Europe/Kiev date '+%F %H:%M')"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed-utr
+
+      # Юник Трейд не отвечает, а фиду больше 30 часов: снимаем все товары Юник Трейд с наличия.
+      - name: Старый фид, снять с наличия
+        if: failure()
+        run: |
+          git fetch -q origin feed-utr || exit 0
+          age=$(( $(date +%s) - $(git log -1 --format=%ct FETCH_HEAD) ))
+          echo "Возраст фида: $((age/3600)) ч"
+          [ "$age" -gt 108000 ] || exit 0
+          mkdir -p stale && git show FETCH_HEAD:utr.yml > stale/utr.yml
+          git show FETCH_HEAD:utr_categories.csv > stale/utr_categories.csv 2>/dev/null || touch stale/utr_categories.csv
+          sed -i -e 's/available="true"/available="false"/g' \
+                 -e 's#<quantity_in_stock>[0-9]*</quantity_in_stock>#<quantity_in_stock>0</quantity_in_stock>#g' stale/utr.yml
+          cd stale
+          git init -q -b feed-utr
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add utr.yml utr_categories.csv
+          git commit -q -m "Юник Трейд не отвечает больше 30 ч: всё снято с наличия"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed-utr

@@ -2,9 +2,6 @@ name: Юник Трейд — кандидаты и сверка цен с Пр�
 
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-nljrwb]
-    paths: [scripts/utr_market.py, .github/workflows/utr_market.yml]
 
 permissions:
   contents: write
