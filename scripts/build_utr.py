@@ -7,7 +7,7 @@
   - наличие только «Одеська обл.» (выбрал Андрей 14.12), только с рабочими фото (200, < 10 МБ);
   - запчасти только оригинальные, масла/жидкости/химия/аксессуары/инструмент — любых брендов (utr_rules.py);
   - цена = закупка + наценка по группе/бренду из data/utr_markup.csv (не ниже +25%), округление вверх до …9;
-  - заработок с продажи после комиссии Прома (15%) не меньше 100 грн (Андрей 14.12);
+  - заработок с продажи после комиссии Прома (15,5%) меньше 100 грн → товар не берём, цену не поднимаем (Андрей 14.12);
   - своя группа «Юник Трейд» на Проме, артикулы UTR-…, общий лимит Прома 10 000.
 Категории товаров (поиск API, ~35 с на 1000) кэшируются в utr_categories.csv в ветке feed-utr (без цен).
 Переменные (необязательные): UTR_MAX (потолок товаров UTR, по умолчанию 2000), PROM_LIMIT, PROM_OWN.
@@ -41,7 +41,7 @@ PROM_OWN = int(os.environ.get("PROM_OWN") or 600)  # 449 своих + запас
 MIN_MARKUP = 25.0  # комиссия Прома 10–15%: ниже не опускаемся
 DEFAULT_MARKUP = 30.0
 MIN_PROFIT = float(os.environ.get("MIN_PROFIT") or 100)  # грн с одной продажи после комиссии (Андрей 14.12)
-COMMISSION = float(os.environ.get("PROM_COMMISSION") or 15) / 100  # комиссия Прома 10–15%, считаем по верхней
+COMMISSION = float(os.environ.get("PROM_COMMISSION") or 15.5) / 100  # комиссия Прома 10,4–15,5%, считаем по худшей
 NAME_MAX = 130
 ID_MAX = 25  # Пром: vendorCode не длиннее 25 символов
 PIC_MAX = 9.5 * 1024 * 1024
@@ -125,8 +125,8 @@ def markup_for(rules, group, brand):
 
 
 def retail(cost, markup):
-    """Закупка + наценка, но заработок после комиссии Прома не меньше MIN_PROFIT; вверх до …9."""
-    p = math.ceil(max(cost * (1 + markup / 100), (cost + MIN_PROFIT) / (1 - COMMISSION)))
+    """Закупка + наценка, вверх до …9."""
+    p = math.ceil(cost * (1 + markup / 100))
     if p % 10 != 9:
         p = p - p % 10 + 9
     return p
@@ -227,7 +227,7 @@ def main():
     i_price, i_stock = head.index("Ціна"), head.index(STOCK_COL)
     i_cur = head.index("Валюта") if "Валюта" in head else None
 
-    stats = {"в прайсе": len(rows), "нет в Одессе": 0, "аналоги/не наше": 0, "без цены": 0, "без фото": 0}
+    stats = {"в прайсе": len(rows), "нет в Одессе": 0, "аналоги/не наше": 0, "без цены": 0, "заработок < 100 грн": 0, "без фото": 0}
     od = []
     for r in rows:
         if len(r) <= i_stock or qty(r[i_stock]) <= 0:
@@ -254,14 +254,18 @@ def main():
         if cost <= 0 or (i_cur is not None and r[i_cur].strip().upper() not in ("UAH", "ГРН", "")):
             stats["без цены"] += 1
             continue
-        picked.append((a, b, r[i_name].strip(), cat, grp, cost, qty(r[i_stock])))
+        price = retail(cost, markup_for(rules, grp, b))
+        if price * (1 - COMMISSION) - cost < MIN_PROFIT:
+            stats["заработок < 100 грн"] += 1
+            continue
+        picked.append((a, b, r[i_name].strip(), cat, grp, cost, qty(r[i_stock]), price))
     with ThreadPoolExecutor(24) as ex:
         pics = list(ex.map(lambda x: item_pics(x[1], x[0]), picked))
 
     unknown = _load_unknown()
     groups = {g: str(int(ROOT_CAT) + i) for i, g in enumerate(utr_rules.GROUPS, 1)}
     offers, seen = {}, {}
-    for (a, b, name, cat, grp, cost, q), ph in zip(picked, pics):
+    for (a, b, name, cat, grp, cost, q, price), ph in zip(picked, pics):
         if not ph:
             stats["без фото"] += 1
             continue
@@ -270,7 +274,7 @@ def main():
         name_ua = fit_name(with_brand(texts.nobox(name), brand))
         name_ru = fit_name(with_brand(texts.nobox(texts.to_ru(name)), brand))
         offers[oid] = {"article": a, "brand": brand, "cat": groups[grp], "group": grp, "cat_ua": cat or grp,
-                       "price": retail(cost, markup_for(rules, grp, brand)), "qty": q, "pics": ph,
+                       "price": price, "qty": q, "pics": ph,
                        "name_ua": name_ua, "name_ru": name_ru, "known": brand.upper() not in unknown}
 
     # Пропавшие с прошлого раза (продали, нет фото…) уже есть на Проме: «нет в наличии», а не удаление
