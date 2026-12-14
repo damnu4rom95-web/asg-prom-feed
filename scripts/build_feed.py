@@ -492,8 +492,11 @@ def main():
                 o["price"] = retail(o["cost"], o["rrp"], max(m, MIN_GROUP_MARKUP))
                 hits += 1
         print(f"Наценка по группам: правил {len(rules)}, применено к {hits} товарам")
-    # Андрей 14.12: с продажи не меньше 100 грн после комиссии Прома
-    print("\n".join(profit.apply(offers, lambda o: top_of(o["cat"]))))
+    # Андрей 14.12: где заработок с продажи после комиссии Прома < 100 грн — не продаём (убираем из фида).
+    # Убранные выпадают из all_ids, поэтому уже бывшие на Проме ниже станут «нет в наличии».
+    low, rep = profit.drop_low(offers, lambda o: top_of(o["cat"]))
+    all_ids -= low
+    print("\n".join(rep))
     tops = {}
     for o in offers.values():
         t = top_of(o["cat"])

@@ -271,7 +271,7 @@ def main():
                        "price": retail(cost, markup_for(rules, grp, brand)), "qty": q, "pics": ph,
                        "name_ua": name_ua, "name_ru": name_ru, "path": path, "known": brand.upper() not in unknown}
 
-    profit_rep = profit.apply(offers)  # Андрей 14.12: с продажи не меньше 100 грн после комиссии Прома
+    _, profit_rep = profit.drop_low(offers)  # Андрей 14.12: заработок с продажи < 100 грн — не продаём
     # Пропавшие с прошлого раза (продали, нет фото…) уже есть на Проме: «нет в наличии», а не удаление
     kept = {}
     if PREV and os.path.exists(PREV):

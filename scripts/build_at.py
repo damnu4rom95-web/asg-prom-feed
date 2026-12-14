@@ -320,7 +320,7 @@ def main():
                        "price": our_price(p["cost"], markup_for(rules, inf["grp"], p["brand"]), inf["retail"]),
                        "name_ua": name_ua, "name_ru": name_ru, "path": inf["path"], "crit": inf["crit"],
                        "known": brand.upper() not in unknown and p["brand"].upper() not in unknown}
-    profit_rep = profit.apply(offers)  # Андрей 14.12: с продажи не меньше 100 грн после комиссии Прома
+    _, profit_rep = profit.drop_low(offers)  # Андрей 14.12: заработок с продажи < 100 грн — не продаём
 
     kept = {}
     if PREV and os.path.exists(PREV):

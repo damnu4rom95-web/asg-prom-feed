@@ -288,7 +288,7 @@ def main():
             desc_ru = texts.to_ru(desc_ua)
         offers[oid] = {
             "article": article, "brand": clean_brand(text(off, "vendor", "brand")), "cat": cat, "top": top,
-            "price": math.ceil(r), "cost": cost, "rrp": r, "qty": max(qty, 0), "pics": pics, "params": params,
+            "price": math.ceil(r), "cost": cost, "qty": max(qty, 0), "pics": pics, "params": params,
             "name_ua": fit_name(no_box(texts.unpack(name_ua))), "name_ru": fit_name(no_box(texts.unpack(name_ru))), "desc_ua": desc_ua, "desc_ru": desc_ru,
         }
     report = [f"Теги товара в выгрузке Romax: {sorted(fields)}",
@@ -296,7 +296,7 @@ def main():
     if not offers:
         sys.exit("После фильтров не осталось ни одного товара, фид не обновляю")
 
-    report += profit.apply(offers, lambda o: o["top"])  # Андрей 14.12: с продажи не меньше 100 грн после комиссии Прома
+    report += profit.drop_low(offers, lambda o: o["top"])[1]  # Андрей 14.12: заработок с продажи < 100 грн — не продаём
 
     # Товары из прошлого фида, которых Romax больше не отдаёт (нет остатка и т.п.): «нет в наличии».
     kept = {}
