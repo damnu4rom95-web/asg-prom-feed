@@ -42,3 +42,13 @@ def drop_low(offers, group_of=lambda o: o.get("group", "")):
         rep += ["  убрано по цене: " + ", ".join(f"{k} {v}" for k, v in bands.items() if v),
                 "  убрано по группам: " + ", ".join(f"{k} {v}" for k, v in sorted(by_grp.items(), key=lambda x: -x[1]))]
     return removed, rep
+
+
+MARK = "low-profit"
+
+
+def mark_feed(path, ids):
+    """Дописывает в конец YML-фида комментарий со списком убранных по правилу 100 грн (Пром комментарии
+    не читает). combine_feeds.py по нему переносит такие товары в группу «на удаление»."""
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(f"<!-- {MARK}: {' '.join(sorted(ids))} -->\n")

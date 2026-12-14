@@ -320,7 +320,7 @@ def main():
                        "price": our_price(p["cost"], markup_for(rules, inf["grp"], p["brand"]), inf["retail"]),
                        "name_ua": name_ua, "name_ru": name_ru, "path": inf["path"], "crit": inf["crit"],
                        "known": brand.upper() not in unknown and p["brand"].upper() not in unknown}
-    _, profit_rep = profit.drop_low(offers)  # Андрей 14.12: заработок с продажи < 100 грн — не продаём
+    low, profit_rep = profit.drop_low(offers)  # Андрей 14.12: заработок с продажи < 100 грн — не продаём
 
     kept = {}
     if PREV and os.path.exists(PREV):
@@ -338,6 +338,7 @@ def main():
         cut_n = len(offers) - room
         offers = dict(sorted(offers.items(), key=lambda x: -x[1]["price"])[:room])
     write_yml(offers, kept, groups)
+    profit.mark_feed(OUT, low)
     by = {}
     for o in offers.values():
         by[o["group"]] = by.get(o["group"], 0) + 1

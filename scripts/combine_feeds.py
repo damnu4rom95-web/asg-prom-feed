@@ -9,6 +9,13 @@ python scripts/combine_feeds.py out/all.yml prom.yml romax.yml [...] [--prev old
 --prev: прошлый общий фид. Товары, которые были в нём, а в новом пропали (фид поставщика
 не скачался или товар исчез у поставщика), остаются в файле с «нет в наличии»: Пром при
 «отсутствующие — без изменений» иначе оставил бы их в наличии.
+
+Правило Андрея (14.12.2026): товары, где заработок с продажи < 100 грн, не продаём. Сборщики поставщиков
+перечисляют их в комментарии «<!-- low-profit: … -->» в конце своего фида. Здесь такие товары (и те, что
+уже были в группе на удаление и не вернулись в продажу) переносятся в группу «На видалення (заробіток менше 100 грн)»
+без наличия, чтобы Андрей удалил их на Проме разом. Через DEL_HOLD_H часов (по умолчанию 26: хватает на ночной
+импорт Прома, который меняет группы) они пропадают из файла, чтобы удалённые на Проме не создавались заново.
+Когда товары попали в группу, хранится в комментарии «<!-- del-since: id=время … -->» общего фида.
 """
 import os
 import re
@@ -19,6 +26,56 @@ KIEV = timezone(timedelta(hours=2))
 # Если фид поставщика не обновлялся дольше этого (часов), все его товары снимаются с наличия:
 # чтобы на Проме не заказали то, чего уже нет (штрафы за отмены). Сборка идёт каждые 4 ч.
 MAX_AGE_H = float(os.environ.get("MAX_FEED_AGE_H") or 9)
+DEL_CAT = "990000000"
+DEL_NAME = "На видалення (заробіток менше 100 грн)"
+DEL_HOLD_H = float(os.environ.get("DEL_HOLD_H") or 26)
+DEL_FORGET_D = 60  # через столько дней id забываем
+
+
+def low_ids(path):
+    try:
+        s = open(path, encoding="utf-8").read()
+    except OSError:
+        return set()
+    return {i for m in re.findall(r"<!-- low-profit:([^>]*?)-->", s) for i in m.split()}
+
+
+def del_state(prev):
+    """{id: unix-время, когда товар попал в группу на удаление} из прошлого общего фида."""
+    try:
+        s = open(prev, encoding="utf-8").read()
+    except (OSError, TypeError):
+        return {}
+    st = {}
+    for m in re.findall(r"<!-- del-since:([^>]*?)-->", s):
+        for kv in m.split():
+            k, _, v = kv.rpartition("=")
+            if k and v.isdigit():
+                st[k] = int(v)
+    return st
+
+
+def to_delete_group(offers_xml, low, state, now):
+    """Убранные по правилу 100 грн → группа на удаление без наличия; старше DEL_HOLD_H — из файла вон."""
+    out, moved, dropped, new_state, seen = [], 0, 0, {}, set()
+    for o in re.findall(r"<offer .*?</offer>", offers_xml, re.S):
+        oid = re.search(r'<offer id="([^"]+)"', o).group(1)
+        seen.add(oid)
+        active = 'available="true"' in o and not re.search(r"<quantity_in_stock>0</quantity_in_stock>", o)
+        if oid in low or (oid in state and not active):
+            since = state.get(oid, now)
+            new_state[oid] = since
+            if now - since >= DEL_HOLD_H * 3600:
+                dropped += 1
+                continue
+            o = re.sub(r"<categoryId>[^<]*</categoryId>", f"<categoryId>{DEL_CAT}</categoryId>", unavailable(o))
+            moved += 1
+        out.append(o)
+    # Ушедшие из всех фидов помним ещё DEL_FORGET_D дней, чтобы не вернулись через «пропавшие с прошлого раза»
+    for oid, since in state.items():
+        if oid not in seen and now - since < DEL_FORGET_D * 86400:
+            new_state[oid] = since
+    return "\n".join(out), moved, dropped, new_state
 
 
 def feed_age_h(s):
@@ -90,6 +147,8 @@ def main():
         del args[i:i + 2]
     out, feeds = args[0], args[1:]
     cats, offs, total = [], [], 0
+    low = set().union(*(low_ids(p) for p in feeds)) if feeds else set()
+    state = del_state(prev)
     for p in feeds:
         try:
             c, o, n = parts(p)
@@ -111,6 +170,13 @@ def main():
         print(f"Пропавшие с прошлого раза: {carry[2]} товаров → нет в наличии")
     if len(ids) != len(set(ids)):
         raise SystemExit("Повторяются id товаров между фидами")
+    now = int(datetime.now(KIEV).timestamp())
+    body, moved, dropped, state = to_delete_group("\n".join(offs), low, state, now)
+    offs = [body]
+    total -= dropped
+    if moved and f'<category id="{DEL_CAT}"' not in "\n".join(cats):
+        cats.append(f'<category id="{DEL_CAT}">{DEL_NAME}</category>')
+    print(f"Правило 100 грн: в группе «{DEL_NAME}» {moved}, убрано из файла (старше {DEL_HOLD_H:g} ч) {dropped}")
     date = datetime.now(KIEV).strftime("%Y-%m-%d %H:%M")
     with open(out, "w", encoding="utf-8") as f:
         f.write('<?xml version="1.0" encoding="UTF-8"?>\n')
@@ -118,6 +184,8 @@ def main():
         f.write('<currencies><currency id="UAH" rate="1"/></currencies>\n<categories>\n')
         f.write("\n".join(cats) + "\n</categories>\n<offers>\n")
         f.write("\n".join(offs) + "\n</offers>\n</shop>\n</yml_catalog>\n")
+        if state:
+            f.write("<!-- del-since: " + " ".join(f"{k}={v}" for k, v in sorted(state.items())) + " -->\n")
     print(f"Итого {total} товаров → {out}")
 
 

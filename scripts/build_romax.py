@@ -296,7 +296,8 @@ def main():
     if not offers:
         sys.exit("После фильтров не осталось ни одного товара, фид не обновляю")
 
-    report += profit.drop_low(offers, lambda o: o["top"])[1]  # Андрей 14.12: заработок с продажи < 100 грн — не продаём
+    low, rep = profit.drop_low(offers, lambda o: o["top"])
+    report += rep  # Андрей 14.12: заработок с продажи < 100 грн — не продаём
 
     # Товары из прошлого фида, которых Romax больше не отдаёт (нет остатка и т.п.): «нет в наличии».
     kept = {}
@@ -327,6 +328,7 @@ def main():
         used[o["top"]] = used.get(o["top"], 0) + 1
     offers.update(kept)
     write_yml(offers, cats)
+    profit.mark_feed(OUT, low)
     margin_report(costs, rrp)
     report += ["По разделам в фиде: " + ", ".join(f"{k} {v}" for k, v in sorted(used.items(), key=lambda x: -x[1])),
                "Итог: " + ", ".join(f"{k}: {v}" for k, v in stats.items())

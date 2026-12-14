@@ -552,6 +552,7 @@ def main():
         offers[oid] = o
     stats["на удаление"] = len(removed)
     write_yml(offers, cats)
+    profit.mark_feed(OUT, low)
     print("Итог:", ", ".join(f"{k}: {v}" for k, v in stats.items()), f", пропало у ASG: {gone}")
 
 
