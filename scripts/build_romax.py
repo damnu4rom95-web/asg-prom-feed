@@ -215,27 +215,10 @@ def prom_count(path):
 
 
 def description(lang, name, brand, article, params, desc):
-    ua = lang == "ua"
-    if not ua:
+    if lang != "ua":
         params = [(texts.to_ru(k), texts.to_ru(v)) for k, v in params]
-    rows = [("Бренд", brand), ("Артикул", article)] + params[:25]
-    out = [f"<h2>{escape(name)}</h2>"]
-    if desc:
-        out.append("<p>" + escape(desc).replace("\n", "<br>") + "</p>")
-    elif brand:
-        out.append(f"<p>{escape(name)} — товар бренду {escape(brand)}.</p>" if ua else f"<p>{escape(name)} — товар бренда {escape(brand)}.</p>")
-    out.append("<h3>Характеристики</h3><table><tbody>")
-    out += [f"<tr><td><b>{escape(k)}</b></td><td>{escape(v)}</td></tr>" for k, v in rows if k and v]
-    out.append("</tbody></table>")
-    out.append("<h3>" + ("Чому варто купити у нас" if ua else "Почему стоит купить у нас") + "</h3><ul>")
-    pts = (["Товар від перевіреного постачальника", "Актуальні ціна та наявність, оновлення кожні 4 години",
-            "Швидка відправка по всій Україні", "Допоможемо з вибором — пишіть або телефонуйте"]
-           if ua else
-           ["Товар от проверенного поставщика", "Актуальные цена и наличие, обновление каждые 4 часа",
-            "Быстрая отправка по всей Украине", "Поможем с выбором — пишите или звоните"])
-    out += [f"<li>{x}</li>" for x in pts]
-    out.append("</ul>")
-    return "".join(out)
+    # Romax: свой склад поставщика (не Одесса), характеристики из выгрузки, текст поставщика — в «Описание»
+    return texts.description(lang, name, brand, article, "", desc, params=params, odesa=False, translate=False)
 
 
 def main():
