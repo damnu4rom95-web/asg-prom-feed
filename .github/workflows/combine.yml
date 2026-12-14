@@ -1,4 +1,4 @@
-name: Общий фид для Prom (ASG + Romax + BM Parts + Автотехникс)
+name: Общий фид для Prom (ASG + Romax + BM Parts + Автотехникс + Юник Трейд)
 
 # Пром в автообновлении держит одну ссылку, поэтому склеиваем всех поставщиков в один файл.
 # Пересобирается сам после каждой сборки фида поставщика, а также из tick.yml через 15 мин
@@ -6,7 +6,7 @@ name: Общий фид для Prom (ASG + Romax + BM Parts + Автотехни
 # в общем фиде становятся «нет в наличии» (защита от заказов того, чего нет).
 on:
   workflow_run:
-    workflows: ["Фид ASG для Prom", "Фид Romax для Prom", "Фид BM Parts для Prom", "Фид Автотехникс для Prom"]
+    workflows: ["Фид ASG для Prom", "Фид Romax для Prom", "Фид BM Parts для Prom", "Фид Автотехникс для Prom", "Фид Юник Трейд для Prom"]
     types: [completed]
   workflow_dispatch:
 
@@ -31,10 +31,11 @@ jobs:
           git fetch -q origin feed-romax && git show FETCH_HEAD:romax.yml > romax.yml || true
           git fetch -q origin feed-bm && git show FETCH_HEAD:bm.yml > bm.yml || true
           git fetch -q origin feed-at && git show FETCH_HEAD:at.yml > at.yml || true
+          git fetch -q origin feed-utr && git show FETCH_HEAD:utr.yml > utr.yml || true
           git fetch -q origin feed-all && git show FETCH_HEAD:all.yml > prev_all.yml || true
 
       - name: Склеить
-        run: mkdir -p out && python scripts/combine_feeds.py out/all.yml prom.yml romax.yml bm.yml at.yml --prev prev_all.yml
+        run: mkdir -p out && python scripts/combine_feeds.py out/all.yml prom.yml romax.yml bm.yml at.yml utr.yml --prev prev_all.yml
 
       - name: Опубликовать в ветку feed-all
         run: |
