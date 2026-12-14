@@ -37,7 +37,9 @@ def main():
         L.append(f"  {c.get('id')} | {c.get('title')} | {c.get('quantity')}")
 
     try:
+        t0 = time.time()
         head, rows = u.pricelist(in_stock=True)
+        print(f"прайс: {len(rows)} строк за {time.time() - t0:.0f} с", flush=True)
     except SystemExit as e:
         L.append(f"\nПРАЙС НЕ ДАЛИ: {e}")
         st = u.call("/api/storages")
@@ -81,8 +83,11 @@ def main():
     # Категория каждого товара: пакетный поиск по артикулу+бренду (до 1000 за запрос)
     items = []
     keys = [(r[i_art].strip(), r[i_brand].strip()) for r in rows if r[i_art].strip()]
-    for k in range(0, len(keys), 1000):
-        chunk = keys[k:k + 1000]
+    skeys = random.Random(2).sample(keys, min(10000, len(keys)))  # выборка: поиск по всему прайсу слишком долгий
+    L.append(f"Категории считаются по случайной выборке {len(skeys)} из {len(keys)}")
+    for k in range(0, len(skeys), 1000):
+        t1 = time.time()
+        chunk = skeys[k:k + 1000]
         res = u.search_batch([{"oem": a, "brand": b} for a, b in chunk])
         if k == 0:
             L.append(f"\nСырой ответ поиска (начало): {json.dumps(res, ensure_ascii=False)[:1500]}")
@@ -95,9 +100,7 @@ def main():
             ds = [d for d in (ds or []) if isinstance(d, dict)]
             d = next((d for d in ds if str(d.get("article", "")).upper() == a.upper()), None) or (ds[0] if ds else None)
             items.append({"article": a, "brand": b, "d": d})
-        time.sleep(1)
-        if k >= 150000:
-            break
+        print(f"поиск {k + len(chunk)}/{len(skeys)}: {time.time() - t1:.0f} с", flush=True)
     with open(os.path.join(OUT, "utr_items.json"), "w", encoding="utf-8") as f:
         json.dump(items, f, ensure_ascii=False)
     cats = collections.Counter(((it["d"] or {}).get("category") or {}).get("name", "—") for it in items)
