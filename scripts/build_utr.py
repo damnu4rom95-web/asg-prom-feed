@@ -7,7 +7,7 @@
   - наличие только «Одеська обл.» (выбрал Андрей 14.12), только с рабочими фото (200, < 10 МБ);
   - запчасти только оригинальные, масла/жидкости/химия/аксессуары/инструмент — любых брендов (utr_rules.py);
   - цена = закупка + наценка по группе/бренду из data/utr_markup.csv (не ниже +25%), округление вверх до …9;
-  - заработок с продажи после комиссии Прома (15,5%) меньше 100 грн → товар не берём, цену не поднимаем (Андрей 14.12);
+  - заработок с продажи после комиссии Прома меньше 100 грн → товар не берём, цену не поднимаем (profit.py, Андрей 14.12);
   - своя группа «Юник Трейд» на Проме, артикулы UTR-…, общий лимит Прома 10 000.
 Категории товаров (поиск API, ~35 с на 1000) кэшируются в utr_categories.csv в ветке feed-utr (без цен).
 Переменные (необязательные): UTR_MAX (потолок товаров UTR, по умолчанию 2000), PROM_LIMIT, PROM_OWN.
@@ -26,6 +26,7 @@ from xml.sax.saxutils import escape
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import profit  # noqa: E402
 import texts  # noqa: E402
 import utr_api as u  # noqa: E402
 import utr_rules  # noqa: E402
@@ -40,8 +41,6 @@ PROM_LIMIT = int(os.environ.get("PROM_LIMIT") or 10000)
 PROM_OWN = int(os.environ.get("PROM_OWN") or 600)  # 449 своих + запас
 MIN_MARKUP = 25.0  # комиссия Прома 10–15%: ниже не опускаемся
 DEFAULT_MARKUP = 30.0
-MIN_PROFIT = float(os.environ.get("MIN_PROFIT") or 100)  # грн с одной продажи после комиссии (Андрей 14.12)
-COMMISSION = float(os.environ.get("PROM_COMMISSION") or 15.5) / 100  # комиссия Прома 10,4–15,5%, считаем по худшей
 NAME_MAX = 130
 ID_MAX = 25  # Пром: vendorCode не длиннее 25 символов
 PIC_MAX = 9.5 * 1024 * 1024
@@ -227,7 +226,7 @@ def main():
     i_price, i_stock = head.index("Ціна"), head.index(STOCK_COL)
     i_cur = head.index("Валюта") if "Валюта" in head else None
 
-    stats = {"в прайсе": len(rows), "нет в Одессе": 0, "аналоги/не наше": 0, "без цены": 0, "заработок < 100 грн": 0, "без фото": 0}
+    stats = {"в прайсе": len(rows), "нет в Одессе": 0, "аналоги/не наше": 0, "без цены": 0, "без фото": 0}
     od = []
     for r in rows:
         if len(r) <= i_stock or qty(r[i_stock]) <= 0:
@@ -255,27 +254,29 @@ def main():
             stats["без цены"] += 1
             continue
         price = retail(cost, markup_for(rules, grp, b))
-        if price * (1 - COMMISSION) - cost < MIN_PROFIT:
-            stats["заработок < 100 грн"] += 1
-            continue
         picked.append((a, b, r[i_name].strip(), cat, grp, cost, qty(r[i_stock]), price))
-    with ThreadPoolExecutor(24) as ex:
-        pics = list(ex.map(lambda x: item_pics(x[1], x[0]), picked))
-
     unknown = _load_unknown()
     groups = {g: str(int(ROOT_CAT) + i) for i, g in enumerate(utr_rules.GROUPS, 1)}
     offers, seen = {}, {}
-    for (a, b, name, cat, grp, cost, q, price), ph in zip(picked, pics):
-        if not ph:
-            stats["без фото"] += 1
-            continue
+    for a, b, name, cat, grp, cost, q, price in picked:
         brand = clean_brand(b)
         oid = make_id(a, brand, seen)
         name_ua = fit_name(with_brand(texts.nobox(name), brand))
         name_ru = fit_name(with_brand(texts.nobox(texts.to_ru(name)), brand))
         offers[oid] = {"article": a, "brand": brand, "cat": groups[grp], "group": grp, "cat_ua": cat or grp,
-                       "price": price, "qty": q, "pics": ph,
+                       "price": price, "cost": cost, "qty": q, "pics": [], "utr_brand": b,
                        "name_ua": name_ua, "name_ru": name_ru, "known": brand.upper() not in unknown}
+
+    # Правило Андрея 14.12: заработок с продажи после комиссии Прома < 100 грн — не продаём
+    low, profit_rep = profit.drop_low(offers)
+    with ThreadPoolExecutor(24) as ex:
+        pics = dict(zip(offers, ex.map(lambda o: item_pics(o["utr_brand"], o["article"]), offers.values())))
+    for oid in list(offers):
+        if pics[oid]:
+            offers[oid]["pics"] = pics[oid]
+        else:
+            stats["без фото"] += 1
+            del offers[oid]
 
     # Пропавшие с прошлого раза (продали, нет фото…) уже есть на Проме: «нет в наличии», а не удаление
     kept = {}
@@ -294,11 +295,13 @@ def main():
         cut_n = len(offers) - room
         offers = dict(sorted(offers.items(), key=lambda x: -x[1]["price"])[:room])
     write_yml(offers, kept, groups)
+    profit.mark_feed(OUT, low)
     by = {}
     for o in offers.values():
         by[o["group"]] = by.get(o["group"], 0) + 1
     rep = ["Итог: " + ", ".join(f"{k} {v}" for k, v in stats.items()) + f", новых категорий {new}",
            f"В фиде {len(offers)} (+ {len(kept)} пропавших «нет в наличии»), другие поставщики {others}, место {room}, отрезано {cut_n}",
+           *profit_rep,
            "По группам: " + ", ".join(f"{k} {v}" for k, v in sorted(by.items(), key=lambda x: -x[1]))]
     print("\n".join(rep))
     with open(os.path.join(os.path.dirname(OUT) or ".", "utr_report.txt"), "w", encoding="utf-8") as f:
