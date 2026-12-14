@@ -32,6 +32,23 @@ DEL_HOLD_H = float(os.environ.get("DEL_HOLD_H") or 26)
 DEL_FORGET_D = 60  # через столько дней id забываем
 
 
+def _deleted_before():
+    """data/prom_deleted_before.txt: время (unix), до которого Андрей уже удалил группу на Проме.
+    Товары, попавшие в группу раньше, сразу убираем из файла, не ждём DEL_HOLD_H."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "prom_deleted_before.txt")
+    try:
+        for ln in open(p, encoding="utf-8"):
+            ln = ln.strip()
+            if ln.isdigit():
+                return int(ln)
+    except OSError:
+        pass
+    return 0
+
+
+DELETED_BEFORE = _deleted_before()
+
+
 def low_ids(path):
     try:
         s = open(path, encoding="utf-8").read()
@@ -74,7 +91,7 @@ def to_delete_group(offers_xml, low, state, now):
         if oid in low or (oid in state and not active):
             since = state.get(oid, now)
             new_state[oid] = since
-            if now - since >= DEL_HOLD_H * 3600:
+            if now - since >= DEL_HOLD_H * 3600 or since <= DELETED_BEFORE:
                 dropped += 1
                 continue
             o = re.sub(r"<categoryId>[^<]*</categoryId>", f"<categoryId>{DEL_CAT}</categoryId>", unavailable(o))
@@ -183,7 +200,9 @@ def main():
     body, moved, dropped, state = to_delete_group("\n".join(offs), low, state, now)
     offs = [body]
     total -= dropped
-    if moved and f'<category id="{DEL_CAT}"' not in "\n".join(cats):
+    if not moved:  # группа пустая (её могли принести «пропавшие с прошлого раза»): не держим в файле
+        cats = [re.sub(rf'<category id="{DEL_CAT}"[^>]*>[^<]*</category>\n?', "", c) for c in cats]
+    elif f'<category id="{DEL_CAT}"' not in "\n".join(cats):
         cats.append(f'<category id="{DEL_CAT}">{DEL_NAME}</category>')
     print(f"Правило 100 грн: в группе «{DEL_NAME}» {moved}, убрано из файла (старше {DEL_HOLD_H:g} ч) {dropped}")
     date = datetime.now(KIEV).strftime("%Y-%m-%d %H:%M")
