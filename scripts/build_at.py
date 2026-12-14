@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import at_api as at  # noqa: E402
 import at_rules  # noqa: E402
 import texts  # noqa: E402
+import profit  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "..", "data")
@@ -319,6 +320,7 @@ def main():
                        "price": our_price(p["cost"], markup_for(rules, inf["grp"], p["brand"]), inf["retail"]),
                        "name_ua": name_ua, "name_ru": name_ru, "path": inf["path"], "crit": inf["crit"],
                        "known": brand.upper() not in unknown and p["brand"].upper() not in unknown}
+    low, profit_rep = profit.drop_low(offers)  # Андрей 14.12: заработок с продажи < 100 грн — не продаём
 
     kept = {}
     if PREV and os.path.exists(PREV):
@@ -336,12 +338,13 @@ def main():
         cut_n = len(offers) - room
         offers = dict(sorted(offers.items(), key=lambda x: -x[1]["price"])[:room])
     write_yml(offers, kept, groups)
+    profit.mark_feed(OUT, low)
     by = {}
     for o in offers.values():
         by[o["group"]] = by.get(o["group"], 0) + 1
     rep = ["Итог: " + ", ".join(f"{k} {v}" for k, v in stats.items()),
            f"В фиде {len(offers)} (+ {len(kept)} пропавших «нет в наличии»), другие поставщики {others}, место {room}, отрезано {cut_n}",
-           "По группам: " + ", ".join(f"{k} {v}" for k, v in sorted(by.items(), key=lambda x: -x[1]))]
+           "По группам: " + ", ".join(f"{k} {v}" for k, v in sorted(by.items(), key=lambda x: -x[1]))] + profit_rep
     print("\n".join(rep))
     outdir = os.path.dirname(OUT) or "."
     with open(os.path.join(outdir, "at_report.txt"), "w", encoding="utf-8") as f:

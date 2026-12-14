@@ -23,6 +23,7 @@ from xml.sax.saxutils import escape
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import texts  # noqa: E402
+import profit  # noqa: E402
 
 URL = os.environ.get("ROMAX_XML_URL", "").strip()
 RRP_URL = os.environ.get("ROMAX_RRP_URL", "").strip()  # вторая выгрузка Romax: те же товары с РРЦ
@@ -287,13 +288,16 @@ def main():
             desc_ru = texts.to_ru(desc_ua)
         offers[oid] = {
             "article": article, "brand": clean_brand(text(off, "vendor", "brand")), "cat": cat, "top": top,
-            "price": math.ceil(r), "qty": max(qty, 0), "pics": pics, "params": params,
+            "price": math.ceil(r), "cost": cost, "qty": max(qty, 0), "pics": pics, "params": params,
             "name_ua": fit_name(no_box(texts.unpack(name_ua))), "name_ru": fit_name(no_box(texts.unpack(name_ru))), "desc_ua": desc_ua, "desc_ru": desc_ru,
         }
     report = [f"Теги товара в выгрузке Romax: {sorted(fields)}",
               "Разделы Romax (с ценой, всего): " + ", ".join(f"{k} {v}" for k, v in sorted(tops.items(), key=lambda x: -x[1]))]
     if not offers:
         sys.exit("После фильтров не осталось ни одного товара, фид не обновляю")
+
+    low, rep = profit.drop_low(offers, lambda o: o["top"])
+    report += rep  # Андрей 14.12: заработок с продажи < 100 грн — не продаём
 
     # Товары из прошлого фида, которых Romax больше не отдаёт (нет остатка и т.п.): «нет в наличии».
     kept = {}
@@ -324,6 +328,7 @@ def main():
         used[o["top"]] = used.get(o["top"], 0) + 1
     offers.update(kept)
     write_yml(offers, cats)
+    profit.mark_feed(OUT, low)
     margin_report(costs, rrp)
     report += ["По разделам в фиде: " + ", ".join(f"{k} {v}" for k, v in sorted(used.items(), key=lambda x: -x[1])),
                "Итог: " + ", ".join(f"{k}: {v}" for k, v in stats.items())

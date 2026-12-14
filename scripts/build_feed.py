@@ -22,6 +22,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import texts  # noqa: E402
+import profit  # noqa: E402
 from datetime import datetime, timezone, timedelta
 from xml.sax.saxutils import escape
 
@@ -491,6 +492,11 @@ def main():
                 o["price"] = retail(o["cost"], o["rrp"], max(m, MIN_GROUP_MARKUP))
                 hits += 1
         print(f"Наценка по группам: правил {len(rules)}, применено к {hits} товарам")
+    # Андрей 14.12: где заработок с продажи после комиссии Прома < 100 грн — не продаём (убираем из фида).
+    # Убранные выпадают из all_ids, поэтому уже бывшие на Проме ниже станут «нет в наличии».
+    low, rep = profit.drop_low(offers, lambda o: top_of(o["cat"]))
+    all_ids -= low
+    print("\n".join(rep))
     tops = {}
     for o in offers.values():
         t = top_of(o["cat"])
@@ -546,6 +552,7 @@ def main():
         offers[oid] = o
     stats["на удаление"] = len(removed)
     write_yml(offers, cats)
+    profit.mark_feed(OUT, low)
     print("Итог:", ", ".join(f"{k}: {v}" for k, v in stats.items()), f", пропало у ASG: {gone}")
 
 
