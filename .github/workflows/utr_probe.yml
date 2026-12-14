@@ -38,3 +38,4 @@ jobs:
           git add report.tgz.enc k.enc
           git commit -q -m "Пробная выгрузка UTR (зашифрована) $(TZ=Europe/Kiev date '+%F %H:%M')"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" reports-utr
+# rerun 2026-12-14
