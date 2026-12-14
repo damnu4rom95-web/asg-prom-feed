@@ -50,6 +50,13 @@ PREV = sys.argv[2] if len(sys.argv) > 2 else ""
 PREV_CATS = sys.argv[3] if len(sys.argv) > 3 else ""
 OTHERS = sys.argv[4:]  # фиды других поставщиков: сколько места они занимают на Проме
 
+# Свой словарь укр → рус для названий UTR поверх общего
+with open(os.path.join(DATA, "ua_ru_utr.txt"), encoding="utf-8") as _f:
+    for _l in _f:
+        if "=" in _l and not _l.startswith("#"):
+            _k, _v = _l.rstrip("\n").split("=", 1)
+            texts._DICT[_k.strip().lower()] = _v.strip()
+
 # Как бренды UTR пишутся в справочнике Прома (дополняется по отчёту импорта)
 BRAND_ALIAS = {"MERCEDES": "Mercedes-Benz", "LAND ROVER": "Land Rover", "LUK": "LuK", "QT-OIL": "QT-Oil",
                "TURTLE WAX": "Turtle Wax", "MAHLE ORIGINAL": "Mahle"}
@@ -191,11 +198,14 @@ def clean_brand(b):
     return BRAND_ALIAS.get(b.upper(), b)
 
 
-def with_brand(name, brand):
-    """Бренд в названии всегда: если UTR его не написал — добавляем после вида товара."""
-    if not brand or brand.lower() in name.lower():
-        return name
-    return f"{name} {brand}"
+def with_brand(name, brand, article=""):
+    """Бренд в названии всегда: если UTR его не написал — добавляем в конец.
+    Короткое название («Акумулятор EXIDE») дополняем артикулом, чтобы было понятно, что за товар."""
+    if brand and brand.lower() not in name.lower():
+        name = f"{name} {brand}"
+    if article and len(name.split()) <= 3 and article.lower() not in name.lower():
+        name = f"{name} {article}"
+    return name
 
 
 def _load_unknown():
@@ -262,8 +272,8 @@ def main():
     for a, b, name, cat, grp, cost, q, price in picked:
         brand = clean_brand(b)
         oid = make_id(a, brand, seen)
-        name_ua = fit_name(with_brand(texts.nobox(name), brand))
-        name_ru = fit_name(with_brand(texts.nobox(texts.to_ru(name)), brand))
+        name_ua = fit_name(with_brand(texts.nobox(name), brand, a))
+        name_ru = fit_name(with_brand(texts.nobox(texts.to_ru(name)), brand, a))
         offers[oid] = {"article": a, "brand": brand, "cat": groups[grp], "group": grp, "cat_ua": cat or grp,
                        "price": price, "cost": cost, "qty": q, "pics": [], "utr_brand": b,
                        "name_ua": name_ua, "name_ru": name_ru, "known": brand.upper() not in unknown}
