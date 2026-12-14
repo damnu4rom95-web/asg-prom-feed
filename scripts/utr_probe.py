@@ -84,9 +84,16 @@ def main():
     for k in range(0, len(keys), 1000):
         chunk = keys[k:k + 1000]
         res = u.search_batch([{"oem": a, "brand": b} for a, b in chunk])
+        if k == 0:
+            L.append(f"\nСырой ответ поиска (начало): {json.dumps(res, ensure_ascii=False)[:1500]}")
+        if isinstance(res, dict):
+            res = res.get("details") or res.get("results") or list(res.values())
         for (a, b), x in zip(chunk, res if isinstance(res, list) else []):
-            d = next((d for d in (x.get("details") or []) if d.get("article", "").upper() == a.upper()), None) \
-                or ((x.get("details") or [None])[0])
+            ds = x.get("details") if isinstance(x, dict) else x
+            if isinstance(ds, dict):
+                ds = list(ds.values())
+            ds = [d for d in (ds or []) if isinstance(d, dict)]
+            d = next((d for d in ds if str(d.get("article", "")).upper() == a.upper()), None) or (ds[0] if ds else None)
             items.append({"article": a, "brand": b, "d": d})
         time.sleep(1)
         if k >= 150000:
