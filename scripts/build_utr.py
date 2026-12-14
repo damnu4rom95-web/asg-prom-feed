@@ -162,7 +162,8 @@ def item_pics(brand, article):
 
 def make_id(article, brand, seen):
     """UTR-<артикул>, не длиннее 25 символов; повтор артикула у другого бренда → суффикс бренда."""
-    art = re.sub(r"[^0-9A-Za-z.\-]", "", article)
+    # без «--» (ломает XML-комментарий в фиде) и без дефиса/точки по краям
+    art = re.sub(r"-{2,}", "-", re.sub(r"[^0-9A-Za-z.\-]", "", article)).strip(".-")
     oid = (PREFIX + art)[:ID_MAX]
     if oid in seen:
         suf = "-" + re.sub(r"[^0-9A-Za-z]", "", brand)[:4].upper()
