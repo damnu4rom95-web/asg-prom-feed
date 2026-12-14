@@ -1,0 +1,55 @@
+name: Проба правила 100 грн (временно)
+
+# Временный прогон: собирает фиды всех поставщиков БЕЗ публикации и печатает,
+# сколько цен поднимет правило «заработок ≥ 100 грн». Удалить перед слиянием.
+on:
+  push:
+    branches: [claude/project-thread-erd3bu]
+
+permissions:
+  contents: read
+
+jobs:
+  dry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        who: [asg, romax, bm, at]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Фиды
+        run: |
+          git fetch -q origin feed && git show FETCH_HEAD:prom.yml > asg.yml || true
+          git fetch -q origin feed-romax && git show FETCH_HEAD:romax.yml > romax.yml || true
+          git fetch -q origin feed-bm && git show FETCH_HEAD:bm.yml > bm.yml || true
+          git fetch -q origin feed-at && git show FETCH_HEAD:at.yml > at.yml || true
+      - name: Собрать без публикации
+        env:
+          ASG_LOGIN: ${{ secrets.ASG_LOGIN }}
+          ASG_PASSWORD: ${{ secrets.ASG_PASSWORD }}
+          ASG_SALT: ${{ secrets.ASG_SALT }}
+          ROMAX_XML_URL: ${{ secrets.ROMAX_XML_URL }}
+          ROMAX_RRP_URL: ${{ secrets.ROMAX_RRP_URL }}
+          BMPARTS_TOKEN: ${{ secrets.BMPARTS_TOKEN }}
+          AT_LOGIN: ${{ secrets.AT_LOGIN }}
+          AT_PASSWORD: ${{ secrets.AT_PASSWORD }}
+          MARKUP_PERCENT: ${{ vars.MARKUP_PERCENT }}
+          MIN_PRICE: ${{ vars.MIN_PRICE }}
+          MAX_OFFERS: ${{ vars.MAX_OFFERS }}
+          PROM_LIMIT: ${{ vars.PROM_LIMIT }}
+          PROM_OWN: ${{ vars.PROM_OWN }}
+        run: |
+          case "${{ matrix.who }}" in
+            asg) python scripts/build_feed.py out/x.yml asg.yml > log.txt 2>&1 ;;
+            romax) python scripts/build_romax.py out/x.yml romax.yml asg.yml > log.txt 2>&1 ;;
+            bm) python scripts/build_bm.py out/x.yml bm.yml asg.yml romax.yml > log.txt 2>&1 ;;
+            at) python scripts/build_at.py out/x.yml at.yml asg.yml romax.yml bm.yml > log.txt 2>&1 ;;
+          esac
+          rc=$?
+          grep -A2 "Правило 100" log.txt || tail -20 log.txt
+          exit $rc

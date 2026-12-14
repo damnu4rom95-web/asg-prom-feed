@@ -22,6 +22,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import texts  # noqa: E402
+import profit  # noqa: E402
 from datetime import datetime, timezone, timedelta
 from xml.sax.saxutils import escape
 
@@ -491,6 +492,8 @@ def main():
                 o["price"] = retail(o["cost"], o["rrp"], max(m, MIN_GROUP_MARKUP))
                 hits += 1
         print(f"Наценка по группам: правил {len(rules)}, применено к {hits} товарам")
+    # Андрей 14.12: с продажи не меньше 100 грн после комиссии Прома
+    print("\n".join(profit.apply(offers, lambda o: top_of(o["cat"]))))
     tops = {}
     for o in offers.values():
         t = top_of(o["cat"])
