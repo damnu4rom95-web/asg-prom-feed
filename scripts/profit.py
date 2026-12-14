@@ -2,40 +2,53 @@
 товар не продаём — убираем из фида. Цены НЕ поднимаем, наценки остаются как есть.
 
 Заработок = цена − закупка − комиссия Прома. Комиссия у Андрея 10–15,5% от цены (зависит от категории
-Прома). Андрей: считать по реальной ставке товара. Ставки по артикулам (SKU = id товара в фиде) лежат
-в data/prom_rates.csv (снято из кабинета Прома); товара там нет (новый) — худший случай 15,5%.
+Прома). Андрей: считать по реальной ставке товара, источник — его таблица ставок Прома
+(data/prom_commission.csv: категория → «Єдина комісія», до и с 01.01.2027). Категория Прома каждого товара —
+data/prom_sku_cat.csv (снято из кабинета). Категории без % в таблице (оплата за переход) — ставка из кабинета
+(data/prom_rates.csv). Товара нет нигде (новый) — худший случай 15,5%.
 Переменные: MIN_PROFIT (100), PROM_COMMISSION (15.5).
 
 Убранный товар, который уже был на Проме, сборщик фида оставляет «нет в наличии» (как пропавший у поставщика),
 иначе при «отсутствующие — без изменений» он висел бы на Проме в наличии.
 """
 import os
+from datetime import date
 
 MIN_PROFIT = float(os.environ.get("MIN_PROFIT") or 100)
 COMMISSION = float(os.environ.get("PROM_COMMISSION") or 15.5)  # если ставки товара не знаем
-RATES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "prom_rates.csv")
+DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
+SWITCH = date(2027, 1, 1)  # с этой даты у Прома новые ставки
 
 
-def _load_rates():
-    rates = {}
+def _rows(name):
     try:
-        with open(RATES_FILE, encoding="utf-8") as f:
-            for line in f:
-                sku, _, r = line.strip().partition(";")
-                try:
-                    rates[sku] = float(r)
-                except ValueError:
-                    pass
+        with open(os.path.join(DATA, name), encoding="utf-8") as f:
+            return [ln.rstrip("\n").split(";") for ln in f if ln.strip() and not ln.startswith("#")]
     except OSError:
-        pass
-    return rates
+        return []
 
 
-RATES = _load_rates()  # артикул → ставка комиссии в %
+def _num(x):
+    try:
+        return float(x)
+    except ValueError:
+        return None
 
 
-def rate_of(oid):
-    return RATES.get(oid, COMMISSION)
+# Главный источник — таблица Андрея: категория Прома → «Єдина комісія» (до/с 01.01.2027)
+TABLE = {r[0]: (_num(r[2]), _num(r[3])) for r in _rows("prom_commission.csv") if len(r) >= 4}
+SKU_CAT = {r[0]: r[1] for r in _rows("prom_sku_cat.csv") if len(r) >= 2}  # артикул → категория Прома (из кабинета)
+# Ставка из кабинета: только для категорий, которых нет в таблице (там оплата за переход, а не %)
+CABINET = {r[0]: _num(r[1]) for r in _rows("prom_rates.csv") if len(r) >= 2}
+
+
+def rate_of(oid, today=None):
+    t = TABLE.get(SKU_CAT.get(oid, ""))
+    if t:
+        r = t[1] if (today or date.today()) >= SWITCH else t[0]
+        if r is not None:
+            return r
+    return CABINET.get(oid) or COMMISSION
 
 
 def profit(price, cost, rate=COMMISSION):
@@ -53,7 +66,7 @@ def drop_low(offers, group_of=lambda o: o.get("group", "")):
         if cost <= 0 or price <= 0:
             continue
         total += 1
-        known += oid in RATES
+        known += oid in SKU_CAT or oid in CABINET
         if profit(price, cost, rate_of(oid)) >= MIN_PROFIT:
             continue
         removed.add(oid)
