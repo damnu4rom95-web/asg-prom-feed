@@ -1,16 +1,16 @@
-name: Юник Трейд — пробная выгрузка
+name: Юник Трейд — кандидаты и сверка цен с Промом
 
 on:
   workflow_dispatch:
   push:
     branches: [claude/project-thread-nljrwb]
-    paths: [scripts/utr_probe.py, scripts/utr_api.py, .github/workflows/utr_probe.yml]
+    paths: [scripts/utr_market.py, .github/workflows/utr_market.yml]
 
 permissions:
   contents: write
 
 jobs:
-  probe:
+  market:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -18,16 +18,18 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Выгрузить и посчитать
+      - name: Кандидаты и сверка
         env:
           UTR_LOGIN: ${{ secrets.UTR_LOGIN }}
           UTR_PASSWORD: ${{ secrets.UTR_PASSWORD }}
-        run: python scripts/utr_probe.py out
-      # В выгрузке закупочные цены, а репозиторий открытый: публикуем только зашифрованно
+        run: python scripts/utr_market.py out 400
+      # Там закупочные цены, а репозиторий открытый: публикуем только зашифрованно
       - name: Зашифровать и опубликовать в ветку reports-utr
+        if: always()
         run: |
+          [ -d out ] || exit 0
           cd out
-          tar czf report.tgz utr_probe.txt utr_price.csv utr_items.json && rm utr_probe.txt utr_price.csv utr_items.json
+          tar czf report.tgz *.csv *.txt 2>/dev/null; rm -f *.csv *.txt
           openssl rand -hex 32 > k.txt
           openssl enc -aes-256-cbc -pbkdf2 -salt -in report.tgz -out report.tgz.enc -pass file:k.txt
           openssl pkeyutl -encrypt -pubin -inkey ../data/utr_probe_key.pub.pem -in k.txt -out k.enc
@@ -36,6 +38,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add report.tgz.enc k.enc
-          git commit -q -m "Пробная выгрузка UTR (зашифрована) $(TZ=Europe/Kiev date '+%F %H:%M')"
+          git commit -q -m "UTR сверка (зашифрована) $(TZ=Europe/Kiev date '+%F %H:%M')"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" reports-utr
-# rerun 2026-12-14
