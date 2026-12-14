@@ -18,6 +18,7 @@ import math
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -140,7 +141,7 @@ def retail(cost, markup):
 
 def pic_ok(url):
     """Фото живое: 200, картинка, < 10 МБ. Пробуем HEAD, если CDN его не любит — GET первого байта."""
-    for method, hdr in (("HEAD", {}), ("GET", {"Range": "bytes=0-0"})):
+    for method, hdr in (("HEAD", {}), ("HEAD", {}), ("GET", {"Range": "bytes=0-0"}), ("GET", {"Range": "bytes=0-0"})):
         try:
             req = urllib.request.Request(url, method=method, headers={"User-Agent": u.UA, **hdr})
             with urllib.request.urlopen(req, timeout=30) as r:
@@ -152,7 +153,7 @@ def pic_ok(url):
             if e.code in (404, 410):
                 return False
         except Exception:  # noqa: BLE001
-            pass
+            time.sleep(2)  # CDN UTR иногда рвёт соединение под нагрузкой: повторяем, а не выкидываем товар
     return False
 
 
@@ -280,7 +281,7 @@ def main():
 
     # Правило Андрея 14.12: заработок с продажи после комиссии Прома < 100 грн — не продаём
     low, profit_rep = profit.drop_low(offers)
-    with ThreadPoolExecutor(24) as ex:
+    with ThreadPoolExecutor(8) as ex:
         pics = dict(zip(offers, ex.map(lambda o: item_pics(o["utr_brand"], o["article"]), offers.values())))
     for oid in list(offers):
         if pics[oid]:
