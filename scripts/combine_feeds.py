@@ -40,6 +40,15 @@ def low_ids(path):
     return {i for m in re.findall(r"<!-- low-profit:([^>]*?)-->", s) for i in m.split()}
 
 
+def _q(oid):
+    """«-» в id кодируем: «--» внутри XML-комментария запрещено (напр. AT-TL-COOL-CAR--37-1L), иначе фид битый."""
+    return oid.replace("%", "%25").replace("-", "%2D")
+
+
+def _unq(oid):
+    return oid.replace("%2D", "-").replace("%25", "%")
+
+
 def del_state(prev):
     """{id: unix-время, когда товар попал в группу на удаление} из прошлого общего фида."""
     try:
@@ -51,7 +60,7 @@ def del_state(prev):
         for kv in m.split():
             k, _, v = kv.rpartition("=")
             if k and v.isdigit():
-                st[k] = int(v)
+                st[_unq(k)] = int(v)
     return st
 
 
@@ -185,7 +194,12 @@ def main():
         f.write("\n".join(cats) + "\n</categories>\n<offers>\n")
         f.write("\n".join(offs) + "\n</offers>\n</shop>\n</yml_catalog>\n")
         if state:
-            f.write("<!-- del-since: " + " ".join(f"{k}={v}" for k, v in sorted(state.items())) + " -->\n")
+            f.write("<!-- del-since: " + " ".join(f"{_q(k)}={v}" for k, v in sorted(state.items())) + " -->\n")
+    import xml.etree.ElementTree as ET
+    try:
+        ET.parse(out)  # битый XML Пром не примет: лучше упасть и оставить прошлый фид
+    except ET.ParseError as e:
+        raise SystemExit(f"Общий фид получился битым XML: {e}")
     print(f"Итого {total} товаров → {out}")
 
 
