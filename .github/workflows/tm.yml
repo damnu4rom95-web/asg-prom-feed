@@ -1,0 +1,71 @@
+name: Фид Техномир для Prom
+
+on:
+  schedule:
+    # Основной запуск — tick.yml (GitHub у репо schedule не запускает); cron как запасной
+    - cron: '7 0,4,8,12,16,20 * * *'
+  workflow_dispatch:
+  # ВРЕМЕННО для пробной сборки из ветки, убрать перед слиянием
+  push:
+    branches: [claude/project-thread-e4qsw6]
+    paths: [scripts/build_tm.py, .github/workflows/tm.yml]
+
+permissions:
+  contents: write
+
+concurrency: feed-tm
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Прошлый фид Техномира, кэш карточек и общий фид
+        run: |
+          git fetch -q origin feed-tm && git show FETCH_HEAD:tm.yml > prev.yml || true
+          git show FETCH_HEAD:tm_cards.json > prev_cards.json 2>/dev/null || true
+          git fetch -q origin feed-all && git show FETCH_HEAD:all.yml > all.yml || true
+
+      - name: Собрать фид
+        env:
+          TEHNOMIR_TOKEN: ${{ secrets.TEHNOMIR_TOKEN }}
+          TM_MAX: ${{ vars.TM_MAX }}
+          PROM_LIMIT: ${{ vars.PROM_LIMIT }}
+          PROM_OWN: ${{ vars.PROM_OWN }}
+        run: python scripts/build_tm.py out/tm.yml prev.yml prev_cards.json all.yml
+
+      - name: Опубликовать в ветку feed-tm
+        run: |
+          cd out
+          git init -q -b feed-tm
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tm.yml tm_report.txt tm_cards.json
+          git commit -q -m "Фид Техномир на $(TZ=Europe/Kiev date '+%F %H:%M')"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed-tm
+
+      # Техномир не отвечает, а фиду больше 30 часов: снимаем все товары Техномира с наличия.
+      - name: Старый фид, снять с наличия
+        if: failure()
+        run: |
+          git fetch -q origin feed-tm || exit 0
+          age=$(( $(date +%s) - $(git log -1 --format=%ct FETCH_HEAD) ))
+          echo "Возраст фида: $((age/3600)) ч"
+          [ "$age" -gt 108000 ] || exit 0
+          mkdir -p stale && git show FETCH_HEAD:tm.yml > stale/tm.yml
+          git show FETCH_HEAD:tm_cards.json > stale/tm_cards.json 2>/dev/null || echo '{}' > stale/tm_cards.json
+          sed -i -e 's/available="true"/available="false"/g' \
+                 -e 's#<quantity_in_stock>[0-9]*</quantity_in_stock>#<quantity_in_stock>0</quantity_in_stock>#g' stale/tm.yml
+          cd stale
+          git init -q -b feed-tm
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tm.yml tm_cards.json
+          git commit -q -m "Техномир не отвечает больше 30 ч: всё снято с наличия"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed-tm
