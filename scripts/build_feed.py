@@ -279,9 +279,10 @@ def load_markup_rules():
                 line = line.split("#", 1)[0].strip()
                 if not line or line.lower().startswith("бренд;"):
                     continue
-                b, g, m = (line.split(";") + ["", "", ""])[:3]
+                b, g, m, lo = (line.split(";") + ["", "", "", ""])[:4]
                 try:
-                    rules.append((b.strip().upper(), g.strip().lower(), float(m.replace(",", "."))))
+                    rules.append((b.strip().upper(), g.strip().lower(), float(m.replace(",", ".")),
+                                  float(lo.replace(",", ".").strip() or 0)))
                 except ValueError:
                     continue
     except FileNotFoundError:
@@ -289,17 +290,20 @@ def load_markup_rules():
     return rules
 
 
-def markup_for(rules, brand, path):
-    """path — названия категорий от главной группы до категории товара."""
+def markup_for(rules, brand, path, cost=0):
+    """path — названия категорий от главной группы до категории товара.
+    4-я колонка «от закупки»: правило действует, если закупка не меньше порога; среди равных — с большим порогом."""
     brand = (brand or "").upper().strip()
     path = [p.lower().strip() for p in path]
-    best, score = None, -1
-    for b, g, m in rules:
+    best, score = None, (-1, -1)
+    for b, g, m, lo in rules:
         if b and b != brand:
             continue
         if g and g not in path:
             continue
-        sc = (100 if b else 0) + (path.index(g) + 1 if g else 0)
+        if cost < lo:
+            continue
+        sc = ((100 if b else 0) + (path.index(g) + 1 if g else 0), lo)
         if sc > score:
             best, score = m, sc
     return best
@@ -487,7 +491,7 @@ def main():
     if rules:
         hits = 0
         for o in offers.values():
-            m = markup_for(rules, o["brand"], path_of(o["cat"]))
+            m = markup_for(rules, o["brand"], path_of(o["cat"]), o["cost"])
             if m is not None and o["cost"] > 0:
                 o["price"] = retail(o["cost"], o["rrp"], max(m, MIN_GROUP_MARKUP))
                 hits += 1

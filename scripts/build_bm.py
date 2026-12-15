@@ -104,7 +104,8 @@ def node_paths(items):
 
 
 def load_markup():
-    """data/bm_markup.csv: «группа;бренд;наценка». Пустое поле = любое; бренд+группа главнее, потом бренд, потом группа."""
+    """data/bm_markup.csv: «группа;бренд;наценка[;от закупки]». Пустое поле = любое; бренд+группа главнее, потом бренд, потом группа;
+    среди равных — правило с самым большим порогом «от закупки», не больше закупки товара."""
     rules = []
     try:
         with open(os.path.join(DATA, "bm_markup.csv"), encoding="utf-8-sig") as f:
@@ -112,9 +113,10 @@ def load_markup():
                 line = line.split("#", 1)[0].strip()
                 if not line or line.lower().startswith("группа;"):
                     continue
-                g, b, m = (line.split(";") + ["", "", ""])[:3]
+                g, b, m, lo = (line.split(";") + ["", "", "", ""])[:4]
                 try:
-                    rules.append((g.strip().lower(), b.strip().upper(), float(m.replace(",", "."))))
+                    rules.append((g.strip().lower(), b.strip().upper(), float(m.replace(",", ".")),
+                                  float(lo.replace(",", ".").strip() or 0)))
                 except ValueError:
                     pass
     except FileNotFoundError:
@@ -122,12 +124,12 @@ def load_markup():
     return rules
 
 
-def markup_for(rules, group, brand):
-    best, score = DEFAULT_MARKUP, -1
-    for g, b, m in rules:
-        if (g and g != group.lower()) or (b and b != brand.upper()):
+def markup_for(rules, group, brand, cost=0):
+    best, score = DEFAULT_MARKUP, (-1, -1)
+    for g, b, m, lo in rules:
+        if (g and g != group.lower()) or (b and b != brand.upper()) or cost < lo:
             continue
-        sc = (2 if b else 0) + (1 if g else 0)
+        sc = ((2 if b else 0) + (1 if g else 0), lo)
         if sc > score:
             best, score = m, sc
     return max(best, MIN_MARKUP)
@@ -268,7 +270,7 @@ def main():
         name_ru = fit_name(texts.nobox(texts.to_ru(name_ua)))
         cat = groups[grp]
         offers[oid] = {"article": article, "brand": brand, "cat": cat, "group": grp, "cost": cost,
-                       "price": retail(cost, markup_for(rules, grp, brand)), "qty": q, "pics": ph,
+                       "price": retail(cost, markup_for(rules, grp, brand, cost)), "qty": q, "pics": ph,
                        "name_ua": name_ua, "name_ru": name_ru, "path": path, "known": brand.upper() not in unknown}
 
     low, profit_rep = profit.drop_low(offers)  # Андрей 14.12: заработок с продажи < 100 грн — не продаём
