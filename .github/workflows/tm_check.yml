@@ -1,0 +1,43 @@
+name: Сверка цен Техномира с Промом
+
+# Только публичные данные: наша цена из открытого фида Техномира и цены конкурентов на Prom.ua.
+on:
+  workflow_dispatch:
+    inputs:
+      total:
+        description: 'Сколько товаров проверить'
+        default: '400'
+
+permissions:
+  contents: write
+
+concurrency: market-check-tm
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Текущий фид Техномира
+        run: git fetch -q origin feed-tm && git show FETCH_HEAD:tm.yml > tm.yml
+
+      - name: Сверка с Промом
+        run: python scripts/market_check.py tm.yml out "${{ github.event.inputs.total || '400' }}"
+
+      - name: Опубликовать в ветку market-tm
+        if: always()
+        run: |
+          [ -d out ] || exit 0
+          cd out
+          git init -q -b market-tm
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Сверка Техномира с Промом $(TZ=Europe/Kiev date '+%F %H:%M')" || exit 0
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" market-tm
