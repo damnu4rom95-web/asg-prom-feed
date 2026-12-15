@@ -12,7 +12,7 @@
   - заработок с продажи после комиссии Прома меньше 100 грн → товар не берём, цену не поднимаем (profit.py);
   - своя группа «Техномир» на Проме, артикулы TM-…, общий лимит Прома 10 000.
 Карточки товаров (getProductInfo: фото, украинское название, свойства) кэшируются в tm_cards.json
-в ветке feed-tm (без цен): каждый раз дозапрашиваются только новые и часть самых старых.
+в ветке tm-cache (без цен): каждый раз дозапрашиваются только новые и часть самых старых.
 Переменные (необязательные): TM_MAX (потолок товаров Техномира, по умолчанию 5000), PROM_LIMIT, PROM_OWN.
 Место на Проме считается по общему фиду all.yml (без товаров Техномира): там ровно то, что выгружается на Пром.
 Если товаров больше, чем места, оставляем самые дорогие (на них больше заработок).
@@ -114,18 +114,22 @@ def retail(cost, markup):
 
 
 def pic_ok(url):
-    """Фото живое: 200, картинка, < 10 МБ."""
-    for method, hdr in (("HEAD", {}), ("GET", {"Range": "bytes=0-0"}), ("GET", {"Range": "bytes=0-0"})):
+    """Фото живое: 200, картинка (JPEG/PNG/WEBP по первым байтам — хранилище Техномира отдаёт
+    Content-Type application/octet-stream), меньше 10 МБ."""
+    for _ in range(3):
         try:
-            req = urllib.request.Request(url, method=method, headers={"User-Agent": t.UA, **hdr})
+            req = urllib.request.Request(url, headers={"User-Agent": t.UA, "Range": "bytes=0-11"})
             with urllib.request.urlopen(req, timeout=30) as r:
-                if r.status not in (200, 206) or not r.headers.get("Content-Type", "").startswith("image"):
+                head = r.read(12)
+                if r.status not in (200, 206):
                     return False
                 size = r.headers.get("Content-Range", "").split("/")[-1] if r.status == 206 else r.headers.get("Content-Length")
-                return int(size or 0) < PIC_MAX
+                is_img = head[:3] == b"\xff\xd8\xff" or head[:8] == b"\x89PNG\r\n\x1a\n" or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")
+                return is_img and int(size or 0) < PIC_MAX
         except urllib.error.HTTPError as e:
-            if e.code in (404, 410):
+            if e.code in (403, 404, 410):
                 return False
+            time.sleep(2)
         except Exception:  # noqa: BLE001
             time.sleep(2)
     return False
@@ -311,11 +315,13 @@ def main():
                  key=lambda o: cards[o["key"]].get("t", 0))[:CARD_REFRESH]
     todo = [o for o in need + old if bid.get(o["brand_tm"].upper())]
     print(f"Карточки: в кэше {len(cards)}, новых {len(need)}, обновить {len(old)}", flush=True)
-    with ThreadPoolExecutor(4) as ex:
+    with ThreadPoolExecutor(6) as ex:
         got = list(ex.map(lambda o: fetch_card(bid[o["brand_tm"].upper()], o["code_raw"]), todo))
     for o, c in zip(todo, got):
         if c is not None:
             cards[o["key"]] = c
+    print(f"Карточки: получено {sum(c is not None for c in got)} из {len(todo)}, с фото "
+          f"{sum(1 for o in offers.values() if (cards.get(o['key']) or {}).get('imgs'))} из {len(offers)}", flush=True)
     os.makedirs(os.path.dirname(OUT) or ".", exist_ok=True)
     with open(os.path.join(os.path.dirname(OUT) or ".", "tm_cards.json"), "w", encoding="utf-8") as f:
         json.dump({k: v for k, v in cards.items() if now - v.get("t", 0) < 180 * 86400}, f, ensure_ascii=False)

@@ -29,7 +29,7 @@ jobs:
       - name: Прошлый фид Техномира, кэш карточек и общий фид
         run: |
           git fetch -q origin feed-tm && git show FETCH_HEAD:tm.yml > prev.yml || true
-          git show FETCH_HEAD:tm_cards.json > prev_cards.json 2>/dev/null || true
+          git fetch -q origin tm-cache && git show FETCH_HEAD:tm_cards.json > prev_cards.json || true
           git fetch -q origin feed-all && git show FETCH_HEAD:all.yml > all.yml || true
 
       - name: Собрать фид
@@ -46,9 +46,22 @@ jobs:
           git init -q -b feed-tm
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add tm.yml tm_report.txt tm_cards.json
+          git add tm.yml tm_report.txt
           git commit -q -m "Фид Техномир на $(TZ=Europe/Kiev date '+%F %H:%M')"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed-tm
+
+      # Кэш карточек (фото, названия, без цен) сохраняем даже при неудачной сборке: первый сбор ~1 ч
+      - name: Сохранить кэш карточек в ветку tm-cache
+        if: always()
+        run: |
+          [ -s out/tm_cards.json ] || exit 0
+          mkdir -p cache && cp out/tm_cards.json cache/ && cd cache
+          git init -q -b tm-cache
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tm_cards.json
+          git commit -q -m "Кэш карточек Техномира $(TZ=Europe/Kiev date '+%F %H:%M')"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" tm-cache
 
       # Техномир не отвечает, а фиду больше 30 часов: снимаем все товары Техномира с наличия.
       - name: Старый фид, снять с наличия
@@ -59,13 +72,12 @@ jobs:
           echo "Возраст фида: $((age/3600)) ч"
           [ "$age" -gt 108000 ] || exit 0
           mkdir -p stale && git show FETCH_HEAD:tm.yml > stale/tm.yml
-          git show FETCH_HEAD:tm_cards.json > stale/tm_cards.json 2>/dev/null || echo '{}' > stale/tm_cards.json
           sed -i -e 's/available="true"/available="false"/g' \
                  -e 's#<quantity_in_stock>[0-9]*</quantity_in_stock>#<quantity_in_stock>0</quantity_in_stock>#g' stale/tm.yml
           cd stale
           git init -q -b feed-tm
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add tm.yml tm_cards.json
+          git add tm.yml
           git commit -q -m "Техномир не отвечает больше 30 ч: всё снято с наличия"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed-tm
