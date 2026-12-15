@@ -241,6 +241,12 @@ def count_offers(path):
         return 0
 
 
+def rank(x):
+    """Кого оставить, если не влезает: сначала не-запчасти (лампы, щётки, химия — их мало и они ходовые),
+    потом самые дорогие."""
+    return (x[1]["group"] == "Оригинальные запчасти", -x[1]["price"])
+
+
 def main():
     items = t.stock()
     if len(items) < 1000:
@@ -300,7 +306,7 @@ def main():
     room0 = max(min(TM_MAX, PROM_LIMIT - PROM_OWN - others), 0)
     if len(offers) > room0 * 2:
         stats["не влезло по лимиту"] = len(offers) - room0 * 2
-        offers = dict(sorted(offers.items(), key=lambda x: -x[1]["price"])[:room0 * 2])
+        offers = dict(sorted(offers.items(), key=rank)[:room0 * 2])
 
     # Карточки: фото, украинское название, свойства (кэш без цен)
     cards = {}
@@ -366,7 +372,7 @@ def main():
     cut_n = 0
     if len(offers) > room:
         cut_n = len(offers) - room
-        offers = dict(sorted(offers.items(), key=lambda x: -x[1]["price"])[:room])
+        offers = dict(sorted(offers.items(), key=rank)[:room])
     write_yml(offers, kept, groups)
     profit.mark_feed(OUT, low)
     by = {}

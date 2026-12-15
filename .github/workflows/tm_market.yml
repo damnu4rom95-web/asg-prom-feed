@@ -2,9 +2,6 @@ name: Техномир — кандидаты и сверка цен с Пром
 
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-e4qsw6]
-    paths: [scripts/tm_market.py, scripts/tm_rules.py, scripts/tm_api.py, .github/workflows/tm_market.yml]
 
 permissions:
   contents: write

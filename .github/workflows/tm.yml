@@ -5,10 +5,6 @@ on:
     # Основной запуск — tick.yml (GitHub у репо schedule не запускает); cron как запасной
     - cron: '7 0,4,8,12,16,20 * * *'
   workflow_dispatch:
-  # ВРЕМЕННО для пробной сборки из ветки, убрать перед слиянием
-  push:
-    branches: [claude/project-thread-e4qsw6]
-    paths: [scripts/build_tm.py, .github/workflows/tm.yml]
 
 permissions:
   contents: write
