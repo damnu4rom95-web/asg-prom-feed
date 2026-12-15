@@ -1,0 +1,75 @@
+name: Сверка всех поставщиков с Промом
+
+# Только публичные данные: наша цена из общего фида all.yml и цены конкурентов на Prom.ua.
+# Фид делится на части, каждая часть идёт на своём раннере (свой IP), с паузой между запросами.
+on:
+  workflow_dispatch:
+    inputs:
+      per_supplier:
+        description: 'Сколько товаров на поставщика (0 = все)'
+        default: '0'
+
+permissions:
+  contents: write
+
+concurrency: market-check-all
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Общий фид
+        run: git fetch -q origin feed-all && git show FETCH_HEAD:all.yml > all.yml
+
+      - name: Выборка
+        env:
+          PER: ${{ github.event.inputs.per_supplier || '0' }}
+        run: python scripts/market_sample.py all.yml part.yml "$PER"
+
+      - name: Сверка с Промом
+        run: python scripts/market_check.py part.yml out 0 "${{ matrix.shard }}/12"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: part-${{ matrix.shard }}
+          path: out/asg_market.csv
+          if-no-files-found: ignore
+
+  publish:
+    needs: check
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+
+      - name: Опубликовать в ветку market-all
+        run: |
+          mkdir out
+          first=1
+          for f in parts/*/asg_market.csv; do
+            if [ $first = 1 ]; then cat "$f" > out/market_all.csv; first=0
+            else tail -n +2 "$f" >> out/market_all.csv; fi
+          done
+          [ -s out/market_all.csv ] || exit 0
+          cd out
+          git init -q -b market-all
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Сверка всех поставщиков с Промом $(TZ=Europe/Kiev date '+%F %H:%M')"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" market-all

@@ -5,7 +5,8 @@
 и считает медиану цены. Закупка оценивается как цена фида / наценка (её и так
 В отчёт идут только публичные данные: наша цена из фида и цены конкурентов на Проме.
 
-python scripts/market_check.py prom.yml out/  [N_всего]
+python scripts/market_check.py prom.yml out/  [N_всего] [k/N]
+N_всего = 0 — все товары фида; k/N — взять только каждую N-ю позицию, начиная с k (для параллельных джобов).
 """
 import csv
 import html
@@ -103,7 +104,7 @@ def load_feed(path):
         cname, parent = cats.get(cat, ("", None))
         top = cats.get(parent, ("", None))[0] if parent else ""
         price = float(off.findtext("price") or 0)
-        art = params.get("Код запчасти") or (off.get("id") or "").replace("ASG-", "", 1)
+        art = params.get("Код запчасти") or re.sub(r"^[A-Z]+-", "", off.get("id") or "")
         items.append({
             "id": off.get("id"), "name": off.findtext("name") or "", "brand": off.findtext("vendor") or "",
             "article": art, "cat": cname, "top": top, "price": price,
@@ -129,8 +130,13 @@ def main():
     feed, outdir = sys.argv[1], sys.argv[2]
     total = int(sys.argv[3]) if len(sys.argv) > 3 else 400
     os.makedirs(outdir, exist_ok=True)
-    items = sample(load_feed(feed), total)
-    rows, debug_saved, blocked = [], False, 0
+    items = load_feed(feed)
+    if total > 0:
+        items = sample(items, total)
+    if len(sys.argv) > 4:
+        k, n = (int(x) for x in sys.argv[4].split("/"))
+        items = sorted(items, key=lambda it: it["id"])[k::n]
+    rows, debug_saved, blocked, empty = [], False, 0, 0
     for i, it in enumerate(items, 1):
         q = f"{it['brand']} {it['article']}".strip()
         try:
@@ -145,22 +151,28 @@ def main():
             continue
         blocked = 0
         found = parse(page)
+        empty = 0 if found else empty + 1
+        if empty >= 25:
+            print("25 пустых выдач подряд — похоже на блок Прома, стоп")
+            break
         if not found and not debug_saved:
             with open(os.path.join(outdir, "debug_page.html"), "w", encoding="utf-8") as f:
                 f.write(page)
             debug_saved = True
         a = norm(it["article"])
-        prices = sorted(p for n, p, c, pres in found
-                        if p > 0 and a and a in norm(n) and not any(o in c.lower() for o in OWN))
+        hits = [(p, c) for n, p, c, pres in found
+                if p > 0 and a and a in norm(n) and not any(o in c.lower() for o in OWN)]
+        prices = sorted(p for p, c in hits)
         med = statistics.median(prices) if prices else None
         rows.append({**it, "market_n": len(prices), "market_min": prices[0] if prices else "",
                      "market_median": round(med, 2) if med else "",
                      "our_vs_market_%": round((it["price"] / med - 1) * 100) if med else "",
+                     "market_sellers": len({c for p, c in hits}),
                      "parsed_total": len(found)})
         print(f"[{i}/{len(items)}] {q}: найдено {len(found)}, с артикулом {len(prices)}, медиана {med}")
         time.sleep(1.5)
     cols = ["id", "brand", "article", "top", "cat", "name", "price", "market_n", "market_min",
-            "market_median", "our_vs_market_%", "parsed_total"]
+            "market_median", "our_vs_market_%", "market_sellers", "parsed_total"]
     with open(os.path.join(outdir, "asg_market.csv"), "w", encoding="utf-8-sig", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols, delimiter=";", extrasaction="ignore")
         w.writeheader()
