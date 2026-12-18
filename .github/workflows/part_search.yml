@@ -6,9 +6,6 @@ on:
       q:
         description: 'Номер(а) запчасти через запятую'
         required: true
-  push:
-    branches: [claude/project-thread-pq6een]
-    paths: [scripts/part_search.py, .github/workflows/part_search.yml]
 
 permissions:
   contents: write
@@ -28,7 +25,7 @@ jobs:
           python-version: '3.12'
       - name: Поиск
         env:
-          Q: ${{ github.event.inputs.q || '102748500A, OC90, 11427953129' }}
+          Q: ${{ github.event.inputs.q }}
           ASG_LOGIN: ${{ secrets.ASG_LOGIN }}
           ASG_PASSWORD: ${{ secrets.ASG_PASSWORD }}
           ASG_SALT: ${{ secrets.ASG_SALT }}
