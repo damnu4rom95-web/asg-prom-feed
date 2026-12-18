@@ -1,0 +1,47 @@
+name: Поиск по номеру — разведка API
+
+on:
+  push:
+    branches: [claude/project-thread-pq6een]
+    paths: [scripts/search_probe.py, .github/workflows/search_probe.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Разведка
+        env:
+          ASG_LOGIN: ${{ secrets.ASG_LOGIN }}
+          ASG_PASSWORD: ${{ secrets.ASG_PASSWORD }}
+          ASG_SALT: ${{ secrets.ASG_SALT }}
+          AT_LOGIN: ${{ secrets.AT_LOGIN }}
+          AT_PASSWORD: ${{ secrets.AT_PASSWORD }}
+          BMPARTS_TOKEN: ${{ secrets.BMPARTS_TOKEN }}
+          TEHNOMIR_TOKEN: ${{ secrets.TEHNOMIR_TOKEN }}
+          UTR_LOGIN: ${{ secrets.UTR_LOGIN }}
+          UTR_PASSWORD: ${{ secrets.UTR_PASSWORD }}
+        run: python scripts/search_probe.py out
+      - name: Зашифровать и опубликовать в ветку reports-search
+        if: always()
+        run: |
+          [ -d out ] || exit 0
+          cd out
+          tar czf report.tgz *.txt; rm -f *.txt
+          openssl rand -hex 32 > k.txt
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in report.tgz -out report.tgz.enc -pass file:k.txt
+          openssl pkeyutl -encrypt -pubin -inkey ../data/search_key.pub.pem -in k.txt -out k.enc
+          rm k.txt report.tgz
+          git init -q -b reports-search
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add report.tgz.enc k.enc
+          git commit -q -m "probe $(date -u '+%F %H:%M')"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" reports-search
