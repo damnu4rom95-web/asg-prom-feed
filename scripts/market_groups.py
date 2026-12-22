@@ -18,9 +18,11 @@ import build_bm  # noqa: E402
 import build_feed  # noqa: E402
 import build_tm  # noqa: E402
 import build_utr  # noqa: E402
+import build_vesna  # noqa: E402
 
 RULES = {"ASG": build_feed.load_markup_rules(), "BM": build_bm.load_markup(), "AT": build_at.load_markup(),
-         "TM": build_tm.load_markup(), "UTR": build_utr.load_markup()}
+         "TM": build_tm.load_markup(), "UTR": build_utr.load_markup(),
+         "VA": build_vesna.load_markup()}
 
 
 def markup(sup, r, cost):
@@ -34,6 +36,8 @@ def markup(sup, r, cost):
         return build_bm.markup_for(RULES["BM"], cat, brand, cost)
     if sup == "AT":
         return build_at.markup_for(RULES["AT"], cat, brand, cost)
+    if sup == "VA":
+        return build_vesna.markup_for(RULES["VA"], cat, brand, cost)
     if sup == "UTR":
         return build_utr.markup_for(RULES["UTR"], cat, brand)
     if sup == "TM":
