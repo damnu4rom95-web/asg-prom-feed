@@ -62,13 +62,14 @@ def login():
     return d
 
 
-def tree(customer):
-    return call(f"/api/catalog-tree/?customer_id={customer}")
+def tree():
+    """Дерево обычного каталога кабинета (/va-cat/), который открыт клиенту.
+    Новый каталог (/api/catalog-tree/, /api/search-by-category/) поставщик держит только для тестировщиков — не используем."""
+    return call("/api/get-product-group-tree/", {})
 
 
-def page(slug, n, currency, customer, rows=100, in_stock=True):
-    return call("/api/search-by-category/", {
-        "category_slug": slug, "page_number": n, "customer_id": customer, "sell_currency_id": currency,
-        "rows_per_page": rows, "product_name": None, "brands": [], "filters": {},
-        "show_mode": "ON_STOCK" if in_stock else None, "include_facets": n == 1,
-        "result_mode": "main_warehouse", "ready": True})
+def page(group_id, n, currency, customer, rows=30, path=None, leaf=False, in_stock=True):
+    return call("/api/search-by-product-group/", {
+        "product_group_id": group_id, "page_number": n, "customer_id": customer, "sell_currency_id": currency,
+        "rows_per_page": rows, "product_name": None, "node_path": path, "leaf": leaf,
+        "show_mode": "ON_STOCK" if in_stock else None, "brands": [], "arrival_of_goods_id": None, "ready": True})
