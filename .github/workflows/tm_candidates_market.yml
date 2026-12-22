@@ -3,9 +3,6 @@ name: Кандидаты Техномира — цены Прома и фото
 # Фид и Пром не меняет. Публикует только публичное: наша цена, цены конкурентов, есть ли фото.
 on:
   workflow_dispatch:
-  push:
-    branches: ['claude/project-thread-b3q2v9']
-    paths: ['.github/workflows/tm_candidates_market.yml']
 
 permissions:
   contents: write

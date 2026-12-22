@@ -3,9 +3,6 @@ name: Кандидаты Техномира для отбора
 # Фид и Пром не меняет. Внутри заработок с товара, поэтому публикуется только шифрованно (data/search_key.pub.pem).
 on:
   workflow_dispatch:
-  push:
-    branches: ['claude/project-thread-b3q2v9']
-    paths: ['scripts/tm_candidates.py', '.github/workflows/tm_candidates.yml']
 
 permissions:
   contents: write
