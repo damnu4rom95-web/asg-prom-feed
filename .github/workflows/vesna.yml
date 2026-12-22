@@ -1,0 +1,52 @@
+name: Фид Vesna Auto для Prom
+
+# Каталог читаем с сайта vesna-auto.com.ua логином клиента (секреты VESNA_LOGIN, VESNA_PASSWORD): публичный API
+# умеет только поиск по номеру. Если сборка не прошла, общий фид (combine) через 9 ч сам снимет товары с наличия.
+on:
+  schedule:
+    # Каждые 4 часа, в :41 (запасной таймер; основной — tick.yml)
+    - cron: '41 23,3,7,11,15,19 * * *'
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-01ffva]
+
+permissions:
+  contents: write
+
+concurrency: feed-vesna
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Прошлый фид Vesna Auto и общий фид
+        run: |
+          git fetch -q origin feed-vesna && git show FETCH_HEAD:vesna.yml > prev.yml || true
+          git fetch -q origin feed-all && git show FETCH_HEAD:all.yml > all.yml || true
+
+      - name: Собрать фид
+        env:
+          VESNA_LOGIN: ${{ secrets.VESNA_LOGIN }}
+          VESNA_PASSWORD: ${{ secrets.VESNA_PASSWORD }}
+          VESNA_CUSTOMER_ID: ${{ secrets.VESNA_CUSTOMER_ID }}
+          VESNA_MAX: ${{ vars.VESNA_MAX }}
+          PROM_LIMIT: ${{ vars.PROM_LIMIT }}
+          PROM_OWN: ${{ vars.PROM_OWN }}
+        run: python scripts/build_vesna.py out/vesna.yml prev.yml all.yml
+
+      - name: Опубликовать в ветку feed-vesna
+        run: |
+          cd out
+          git init -q -b feed-vesna
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add vesna.yml vesna_report.txt
+          git commit -q -m "Фид Vesna Auto на $(TZ=Europe/Kiev date '+%F %H:%M')"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" feed-vesna

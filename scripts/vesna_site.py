@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 
 BASE = "https://api.vesna-auto.com.ua"
-UA = "Mozilla/5.0 (X11; Linux x86_64) RovexPromFeed/1.0"
+UA = "RovexPromFeed/1.0"  # своё имя; стандартное имя Python сайт не пускает
 _token = [""]
 _cfg = {}
 
