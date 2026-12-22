@@ -1,0 +1,22 @@
+name: Разведка Автоновы
+
+on:
+  push:
+    branches: [claude/project-thread-lz4vgr]
+    paths: [scripts/an_probe.py, .github/workflows/an_probe.yml]
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Проба
+        env:
+          AN_LOGIN: ${{ secrets.AN_LOGIN }}
+          AN_PASSWORD: ${{ secrets.AN_PASSWORD }}
+        run: python scripts/an_probe.py
