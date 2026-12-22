@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       q:
-        description: 'Номер(а) запчасти через запятую'
+        description: 'Номер(а) запчасти через запятую или re:слово|слово — поиск по названиям в прайсах'
         required: true
 
 permissions:
@@ -36,7 +36,12 @@ jobs:
           UTR_LOGIN: ${{ secrets.UTR_LOGIN }}
           UTR_PASSWORD: ${{ secrets.UTR_PASSWORD }}
           ROMAX_XML_URL: ${{ secrets.ROMAX_XML_URL }}
-        run: python scripts/part_search.py out
+        run: |
+          # «re:ламп|bulb» — поиск по словам в полных прайсах; иначе — по номеру
+          case "$Q" in
+            re:*) python scripts/price_grep.py out "$Q" ;;
+            *) python scripts/part_search.py out ;;
+          esac
       # Там закупочные цены, а репозиторий открытый: публикуем только зашифрованно (ключ data/search_key.pub.pem)
       - name: Зашифровать и опубликовать в ветку reports-search
         if: always()
