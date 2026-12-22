@@ -6,7 +6,7 @@
 каталог читаем с сайта логином клиента (vesna_site.py; решение Андрея 22.12.2026).
 Секреты: VESNA_LOGIN, VESNA_PASSWORD, VESNA_CUSTOMER_ID.
 Правила Андрея — те же, что у всех поставщиков:
-  - только склад Одеса, только в наличии, только с рабочими фото (логотип бренда вместо фото не считается);
+  - только склад Одеса, только в наличии, только с рабочими фото (логотип бренда и фото с водяным знаком поставщика не берём);
   - запчасти только оригинальные, расходники/жидкости/химия/инструмент — любых брендов (vesna_rules.py);
   - цена = закупка в грн (сайт сам считает из евро) + наценка из data/vesna_markup.csv, не ниже +25%, вверх до …9;
   - заработок с продажи меньше 100 грн — не продаём; своя группа «Vesna Auto», артикулы VA-….
@@ -16,6 +16,7 @@
 python scripts/build_vesna.py out/vesna.yml [prev_vesna.yml] [all.yml]
 """
 import csv
+import io
 import os
 import re
 import sys
@@ -25,6 +26,8 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
 from xml.sax.saxutils import escape
+
+from PIL import Image, UnidentifiedImageError
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_at as base  # noqa: E402  общие функции: округление, длина названия, словарь
@@ -87,19 +90,24 @@ def photos(it):
     out = []
     for u in im.get("large") or im.get("gallery") or []:
         u = str(u).split("?")[0]
-        if "/files_media/photo/" in u and u not in out:  # /files_media/brand/ — логотип марки вместо фото
+        # /files_media/brand/ — логотип марки вместо фото; large_… — съёмка поставщика с его водяным знаком
+        if "/files_media/photo/" in u and "/large_" not in u and u not in out:
             out.append(u)
     return out[:10]
 
 
 def pic_ok(u):
-    req = urllib.request.Request(u, method="HEAD", headers={"User-Agent": site.UA})
+    """Фото открывается, меньше 10 МБ и это не логотип-полоска (у части масел вместо фото логотип бренда)."""
+    req = urllib.request.Request(u, headers={"User-Agent": site.UA})
     for _ in range(2):
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
-                size = int(r.headers.get("Content-Length") or 0)
-                return r.status == 200 and r.headers.get("Content-Type", "").startswith("image") and size < base.PIC_MAX
-        except urllib.error.HTTPError:
+                data = r.read(int(base.PIC_MAX) + 1)
+            if len(data) > base.PIC_MAX:
+                return False
+            w, h = Image.open(io.BytesIO(data)).size
+            return min(w, h) >= 150 and w / h < 3
+        except (urllib.error.HTTPError, UnidentifiedImageError):
             return False
         except Exception:  # noqa: BLE001 — сеть
             pass
@@ -187,20 +195,11 @@ def main():
             stats["без фото"] += 1
         else:
             picked.append((grp, name, it))
-    urls = sorted({u for _, _, it in picked for u in photos(it)})
-    with ThreadPoolExecutor(8) as ex:
-        good = dict(zip(urls, ex.map(pic_ok, urls)))
-    print(f"Фото проверено {len(urls)}, плохих {sum(1 for g in good.values() if not g)}")
-
     unknown = base._load_unknown()
     markup = load_markup()
     groups = {g: str(int(ROOT_CAT) + i) for i, g in enumerate(rules.GROUPS, 1)}
     offers = {}
     for grp, name, it in picked:
-        ph = [u for u in photos(it) if good.get(u)]
-        if not ph:
-            stats["без фото"] += 1
-            continue
         raw_brand, article = (it.get("brand") or "").strip(), re.sub(r"\s+", " ", it.get("article") or "").strip()
         brand = clean_brand(raw_brand)
         oid = (PREFIX + re.sub(r"-{2,}", "-", re.sub(r"[^0-9A-Za-z.\-]", "", re.sub(r"[ /]", "-", article))))[:25].rstrip("-")
@@ -211,10 +210,20 @@ def main():
         name_ua = base.fit_name(texts.nobox(make_name(name, raw_brand, article, grp == "Оригинальные запчасти")))
         cost = cost_uah(it)
         offers[oid] = {"article": article, "brand": brand, "group": grp, "cat": groups[grp], "cost": cost, "qty": qty(it),
-                       "pics": ph, "price": base.our_price(cost, markup_for(markup, grp, raw_brand, cost), 0),
+                       "pics": photos(it), "price": base.our_price(cost, markup_for(markup, grp, raw_brand, cost), 0),
                        "name_ua": name_ua, "name_ru": base.fit_name(texts.nobox(base.ru_name(name_ua))),
                        "known": brand.upper() not in unknown and raw_brand.upper() not in unknown}
     low, profit_rep = profit.drop_low(offers)
+    # Фото проверяем только у прошедших правило 100 грн: так сборка быстрее
+    urls = sorted({u for o in offers.values() for u in o["pics"]})
+    with ThreadPoolExecutor(8) as ex:
+        good = dict(zip(urls, ex.map(pic_ok, urls)))
+    print(f"Фото проверено {len(urls)}, плохих {sum(1 for g in good.values() if not g)}")
+    for oid, o in list(offers.items()):
+        o["pics"] = [u for u in o["pics"] if good[u]]
+        if not o["pics"]:
+            stats["без фото"] += 1
+            del offers[oid]
 
     kept = {}
     if prev and os.path.exists(prev):

@@ -68,6 +68,7 @@ jobs:
             else tail -n +2 "$f" >> out/market_all.csv; fi
           done
           [ -s out/market_all.csv ] || exit 0
+          pip install -q pillow
           python3 scripts/market_groups.py out/market_all.csv > out/market_groups.csv
           cd out
           git init -q -b market-all

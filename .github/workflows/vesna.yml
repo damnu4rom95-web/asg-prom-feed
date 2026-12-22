@@ -39,7 +39,9 @@ jobs:
           VESNA_MAX: ${{ vars.VESNA_MAX }}
           PROM_LIMIT: ${{ vars.PROM_LIMIT }}
           PROM_OWN: ${{ vars.PROM_OWN }}
-        run: python scripts/build_vesna.py out/vesna.yml prev.yml all.yml
+        run: |
+          pip install -q pillow
+          python scripts/build_vesna.py out/vesna.yml prev.yml all.yml
 
       - name: Опубликовать в ветку feed-vesna
         run: |
