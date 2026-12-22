@@ -1,12 +1,18 @@
-name: Сверка цен ASG с Промом
+name: Сверка цен одного поставщика с Промом
 
 # Только публичные данные: наша цена из открытого фида и цены конкурентов на Prom.ua.
+# Результат: ветка market (ASG) или market-<поставщик>, файл asg_market.csv.
 on:
   workflow_dispatch:
     inputs:
       total:
         description: 'Сколько товаров проверить'
         default: '400'
+      supplier:
+        description: 'Чей фид: asg, romax, bm, at, utr, tm, vesna'
+        type: choice
+        options: [asg, romax, bm, at, utr, tm, vesna]
+        default: asg
 
 permissions:
   contents: write
@@ -24,20 +30,27 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Текущий фид ASG
-        run: git fetch -q origin feed && git show FETCH_HEAD:prom.yml > asg.yml
+      - name: Текущий фид поставщика
+        env:
+          SUP: ${{ github.event.inputs.supplier || 'asg' }}
+        run: |
+          if [ "$SUP" = asg ]; then branch=feed; file=prom.yml; else branch="feed-$SUP"; file="$SUP.yml"; fi
+          git fetch -q origin "$branch" && git show "FETCH_HEAD:$file" > feed.yml
 
       - name: Сверка с Промом
-        run: python scripts/market_check.py asg.yml out "${{ github.event.inputs.total || '400' }}"
+        run: python scripts/market_check.py feed.yml out "${{ github.event.inputs.total || '400' }}"
 
       - name: Опубликовать в ветку market
         if: always()
+        env:
+          SUP: ${{ github.event.inputs.supplier || 'asg' }}
         run: |
           [ -d out ] || exit 0
+          branch=market; [ "$SUP" = asg ] || branch="market-$SUP"
           cd out
-          git init -q -b market
+          git init -q -b "$branch"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -q -m "Сверка с Промом $(TZ=Europe/Kiev date '+%F %H:%M')" || exit 0
-          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" market
+          git commit -q -m "Сверка с Промом ($SUP) $(TZ=Europe/Kiev date '+%F %H:%M')" || exit 0
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" "$branch"
