@@ -387,6 +387,10 @@ def write_yml(offers, cats):
             if "keep" in o:
                 el = o["keep"]
                 el.set("available", "false")
+                if (el.findtext("vendor") or "").upper() in PROM_UNKNOWN:
+                    for pp in el.findall("param"):
+                        if pp.get("name") in ("Код запчасти", "Производитель"):
+                            el.remove(pp)
                 q = el.find("quantity_in_stock")
                 if q is not None:
                     q.text = "0"
