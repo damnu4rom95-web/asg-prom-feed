@@ -44,10 +44,11 @@ WAREHOUSES = {w.strip() for w in (os.environ.get("VESNA_WAREHOUSES") or "Оде�
 CUR_EUR = 1  # валюта прайса; цену в гривне сайт отдаёт рядом
 MIN_ROWS = 5000  # обычно ~18 тыс. строк; меньше — сайт отдал не всё, фид не трогаем
 
-BRAND = {"MERCEDES": "Mercedes-Benz", "GENERAL MOTORS": "GM", "CITROEN/PEUGEOT": "Citroen/Peugeot", "HYUNDAI/KIA": "Hyundai/Kia",
+# Двойных марок в справочнике Прома нет (отчёт импорта 22.12.2026): ставим одну, в названии остаются обе
+BRAND = {"MERCEDES": "Mercedes-Benz", "GENERAL MOTORS": "GM", "CITROEN/PEUGEOT": "PSA", "HYUNDAI/KIA": "Hyundai",
          "VICTOR REINZ": "Victor Reinz", "LIQUI MOLY": "Liqui Moly", "TURTLE WAX": "Turtle Wax", "WURTH": "Wurth",
          "FEBI": "Febi", "FUCHS": "Fuchs", "SHELL": "Shell"}
-OEM_NAME = {"CITROEN/PEUGEOT": "Peugeot/Citroen", "GENERAL MOTORS": "GM (Opel/Chevrolet)", "VAG": "VAG (VW/Audi/Skoda/Seat)"}
+OEM_NAME = {"HYUNDAI/KIA": "Hyundai/Kia", "CITROEN/PEUGEOT": "Peugeot/Citroen", "GENERAL MOTORS": "GM (Opel/Chevrolet)", "VAG": "VAG (VW/Audi/Skoda/Seat)"}
 
 with open(os.path.join(DATA, "ua_ru_vesna.txt"), encoding="utf-8") as _f:
     for _l in _f:
