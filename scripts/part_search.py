@@ -11,8 +11,10 @@ python scripts/part_search.py out "102748500A, OC90"
 - BM Parts: Одеса — сегодня; «на інших складах» — 1–3 дн (оценка); «очікується» — без срока.
 - Автотехнікс: Одеса — сегодня; другие склады — 1–3 дн (оценка).
 - ASG: склад Одеса — сегодня; «Склад 8» (+) — 1–3 дн (оценка), количество не сообщают.
+- Vesna Auto: Одеса — сегодня; другие склады — по дате прихода из их API. Цены в евро, курс в vesna_api.py.
 - Ромакс: в их выгрузке только то, что в наличии, срок 1–2 дн (оценка).
 """
+import datetime
 import gzip
 import hashlib
 import json
@@ -24,6 +26,7 @@ import traceback
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(__file__))
 
@@ -289,8 +292,47 @@ def s_romax(q):
     return res
 
 
+def vesna_days(delivery):
+    """Дней до прихода по дате из API; нет даты — оценка."""
+    d = str((delivery or {}).get("delivery_date") or "")[:10]
+    try:
+        t = datetime.date.fromisoformat(d)
+    except ValueError:
+        return EST
+    return str(max(0, (t - datetime.datetime.now(ZoneInfo("Europe/Kyiv")).date()).days))
+
+
+def s_vesna(q):
+    import vesna_api
+    res, seen = [], set()
+    for v in variants(q):
+        for it in vesna_api.search(v):
+            key = (it.get("sku"), it.get("brand"), it.get("article"))
+            if key in seen:
+                continue
+            seen.add(key)
+            eur = num(it.get("price"))
+            mult = it.get("min_order_quantity") or 1
+            common = dict(supplier="Vesna Auto", brand=it.get("brand", ""), article=it.get("article", ""),
+                          name=it.get("name", ""), price=round(eur * vesna_api.EUR_RATE, 2) if eur else None,
+                          exact=norm(it.get("article")) == norm(q),
+                          note=f"{eur} € × {vesna_api.EUR_RATE:g}" + (f", кратно {mult}" if mult > 1 else ""))
+            got = False
+            for b in it.get("balance") or []:
+                if not qty_txt(b.get("quantity")):
+                    continue
+                got = True
+                dl = b.get("delivery") or {}
+                res.append(offer(**common, qty=qty_txt(b.get("quantity")), where=b.get("name", ""),
+                                 days="0" if "Одес" in (b.get("name") or "") else vesna_days(dl),
+                                 date=str(dl.get("delivery_date") or "")[:16].replace("T", " ")))
+            if not got:
+                res.append(offer(**common, qty="0", where="нет в наличии"))
+    return res
+
+
 SUPPLIERS = [("ASG", s_asg), ("UTR", s_utr), ("Техномир", s_tm), ("BM Parts", s_bm), ("Автотехнікс", s_at),
-             ("Ромакс", s_romax)]
+             ("Ромакс", s_romax), ("Vesna Auto", s_vesna)]
 
 
 def in_stock(o):
