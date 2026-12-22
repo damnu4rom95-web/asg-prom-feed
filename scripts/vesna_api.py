@@ -34,5 +34,5 @@ def call(path, tries=3, timeout=60, **body):
 
 
 def search(article, cross=True):
-    """Предложения по артикулу; cross=True — вместе с заменителями других брендов."""
+    """Предложения по артикулу; cross=True — только заменители других брендов, без самого артикула."""
     return call("search-methods/" + ("search-by-cross" if cross else "search-by-article"), article=article) or []

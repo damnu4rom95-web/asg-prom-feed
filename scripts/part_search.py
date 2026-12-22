@@ -306,7 +306,8 @@ def s_vesna(q):
     import vesna_api
     res, seen = [], set()
     for v in variants(q):
-        for it in vesna_api.search(v):
+        # search-by-cross отдаёт только заменители, сам искомый артикул — отдельным запросом
+        for it in vesna_api.search(v, cross=False) + vesna_api.search(v):
             key = (it.get("sku"), it.get("brand"), it.get("article"))
             if key in seen:
                 continue
