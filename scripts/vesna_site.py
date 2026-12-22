@@ -32,8 +32,12 @@ def call(path, body=None, tries=4, timeout=120):
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
-            # тело ответа в открытый лог не пишем: там могут быть данные клиента
-            last = f"HTTP {e.code} {path}"
+            # тело ответа в открытый лог не пишем (там могут быть данные клиента), только текст отказа
+            try:
+                det = str(json.loads(e.read()).get("detail") or "")[:150]
+            except Exception:  # noqa: BLE001
+                det = ""
+            last = f"HTTP {e.code} {path.split('?')[0]} {det}"
             if e.code in (400, 401, 403, 404):
                 break
             if e.code == 429:
@@ -58,8 +62,8 @@ def login():
     return d
 
 
-def tree():
-    return call("/api/catalog-tree/")
+def tree(customer):
+    return call(f"/api/catalog-tree/?customer_id={customer}")
 
 
 def page(slug, n, currency, customer, rows=100, in_stock=True):

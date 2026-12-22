@@ -13,7 +13,14 @@ d = v.login()
 print("вход есть, поля:", sorted(d)[:40])
 rep["frontend"] = d
 cust = int(os.environ["VESNA_CUSTOMER_ID"])
-rep["tree"] = v.tree()
+try:
+    rep["tree"] = v.tree(cust)
+    print("дерево категорий есть")
+except RuntimeError as e:
+    print("дерево:", e)
+print("валюты:", [(c.get("id"), c.get("abbr") or c.get("name")) for c in d.get("currencies") or [] if isinstance(c, dict)])
+print("customer_default:", sorted(d.get("customer_default") or {}))
+print("id клиента совпал:", (d.get("customer_default") or {}).get("customer_id") == cust)
 params = d.get("customer_default") or {}
 cur = params.get("sell_currency_id") or params.get("currency_id") or 978
 for slug in ("va-katalog", "masla-i-zhidkosti"):
