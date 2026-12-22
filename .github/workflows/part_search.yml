@@ -36,6 +36,8 @@ jobs:
           UTR_LOGIN: ${{ secrets.UTR_LOGIN }}
           UTR_PASSWORD: ${{ secrets.UTR_PASSWORD }}
           ROMAX_XML_URL: ${{ secrets.ROMAX_XML_URL }}
+          VESNA_KEY: ${{ secrets.VESNA_KEY }}
+          VESNA_CUSTOMER_ID: ${{ secrets.VESNA_CUSTOMER_ID }}
         run: python scripts/part_search.py out
       # Там закупочные цены, а репозиторий открытый: публикуем только зашифрованно (ключ data/search_key.pub.pem)
       - name: Зашифровать и опубликовать в ветку reports-search
