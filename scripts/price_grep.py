@@ -1,6 +1,7 @@
 """Поиск по СЛОВАМ в полных прайсах поставщиков (а не в наших фидах): весь ассортимент, что есть в наличии.
 
 python scripts/price_grep.py out "re:ламп|bulb"
+python scripts/price_grep.py out "re[Автотехнікс,UTR]:ламп|bulb"   — только эти поставщики
 
 Для каждого поставщика скачивает прайс целиком и оставляет строки, где регулярное выражение нашлось
 в названии или категории. Пишет out/search.json. Цены закупочные — workflow шифрует перед публикацией.
@@ -22,7 +23,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 OUT, QUERY = sys.argv[1], sys.argv[2]
 BM_ODESA = "931B005056BAA48611F16332D6930614"
 BM_UAH = "A358000C2947F7AE11E23F5617780B16"
-RX = re.compile(re.sub(r"^re:", "", QUERY.strip()), re.I)
+_m = re.match(r"re(?:\[([^\]]*)\])?:(.*)", QUERY.strip(), re.S)
+ONLY = {x.strip() for x in (_m[1] or "").split(",") if x.strip()} if _m else set()
+RX = re.compile(_m[2] if _m else QUERY.strip(), re.I)
 
 
 def row(supplier, brand, article, name, price, stock, cat="", **kw):
@@ -116,9 +119,18 @@ def g_bm():
 
 def g_at():
     import at_api as at
+    import at_rules
     at.login()
     raw = at.price("csv3").decode("utf-8-sig", "replace")
     known = {"Brand", "ItemNo", "Name", "Price", "CatItemNo", "SalesOrderMultiple"}
+    # В прайсе названия вида «Автолампа 21W» без цоколя: характеристики берём из групп каталога, которые знает at_rules
+    crit = {}
+    for leaf, root, path in at_rules.leaves(at.call("/content/Catalog?tree=true&active=true")):
+        if at_rules.group_of_leaf(leaf, root) != "Автолампы":
+            continue
+        for it in at.call("/items/ByTreeId", json.dumps(leaf).encode(), timeout=300) or []:
+            crit[it.get("itemNo")] = f"{it.get('description') or ''} | {it.get('criteriaLine') or ''}"
+    print("Характеристики Автотехникс:", len(crit))
     n = 0
     for r in csv.DictReader(io.StringIO(raw), delimiter=";"):
         if not n:
@@ -126,7 +138,8 @@ def g_at():
         n += 1
         yield row("Автотехнікс", r.get("Brand"), r.get("CatItemNo") or r.get("ItemNo"), r.get("Name"), fnum(r.get("Price")),
                   {k: v for k, v in r.items() if k and k not in known and re.search(r"[А-ЯІЇЄа-яіїє]", k)},
-                  mult=r.get("SalesOrderMultiple"), itemNo=r.get("ItemNo"))
+                  mult=r.get("SalesOrderMultiple"), itemNo=r.get("ItemNo"),
+                  desc=crit.get(r.get("ItemNo"), ""))
 
 
 def g_romax():
@@ -148,6 +161,8 @@ def main():
     rows, status = [], {}
     for name, fn in (("ASG", g_asg), ("UTR", g_utr), ("Техномир", g_tm), ("BM Parts", g_bm), ("Автотехнікс", g_at),
                      ("Ромакс", g_romax)):
+        if ONLY and name not in ONLY:
+            continue
         t0, total, got = time.time(), 0, []
         try:
             for r in fn():

@@ -39,7 +39,7 @@ jobs:
         run: |
           # «re:ламп|bulb» — поиск по словам в полных прайсах; иначе — по номеру
           case "$Q" in
-            re:*) python scripts/price_grep.py out "$Q" ;;
+            re:* | "re["*) python scripts/price_grep.py out "$Q" ;;
             *) python scripts/part_search.py out ;;
           esac
       # Там закупочные цены, а репозиторий открытый: публикуем только зашифрованно (ключ data/search_key.pub.pem)
