@@ -30,15 +30,33 @@ def walk(lst, path):
 res = rep["tree"].get("result") if isinstance(rep["tree"], dict) else rep["tree"]
 walk(res, [])
 print("узлов:", len(nodes))
-rep["pages"] = {}
-root = nodes[0]
-leaves = [n for n in nodes if not n[2]]
-for (gid, p, subs, _), rows in [(root, 30), (root, 200)] + [(l, 30) for l in leaves[:: max(1, len(leaves) // 5)][:5]]:
+
+TAKE = {359, 307, 360, 635, 828, 379, 303, 796, 784, 651, 641, 667, 668, 669, 670, 428, 674, 671, 648, 609, 433, 624, 672, 663, 429, 442}
+rep["items"] = {}
+
+
+def small(x):
+    im = x.get("images") or {}
+    return {"a": x["article"], "b": x["brand"], "n": x["name"], "d": x.get("description"), "sku": x.get("sku"), "g": x.get("group"),
+            "eur": x.get("price"), "uah": ((x.get("price_all_curr") or {}).get("UAH") or {}).get("price_discount"),
+            "obr": x.get("original_brand"), "def": x.get("is_defective"), "m": x.get("multiplicity"),
+            "w": {b["name"]: b["quantity"] for b in x.get("balance") or [] if b["quantity"] != "0"},
+            "pic": im.get("large") or im.get("gallery") or []}
+
+
+def one(node):
+    gid, p, subs, _ = node
     t = time.time()
     try:
-        r = v.page(gid, 1, 1, cust, rows=rows, path="/".join(p) + "/", leaf=not subs)
-        rep["pages"][f"{gid}:{rows}"] = r
-        print(rows, "/".join(p), "ок", round(time.time() - t, 1), "c", list(r)[:8])
+        r = v.items(gid, 1, cust, "/".join(p) + "/", not subs)
+        return gid, "/".join(p), [small(x) for x in r], f"{time.time() - t:.0f} c"
     except RuntimeError as e:
-        print("/".join(p), e)
+        return gid, "/".join(p), [], str(e)
+
+
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
+with ThreadPoolExecutor(3) as ex:
+    for gid, p, r, st in ex.map(one, [n for n in nodes if n[0] in TAKE]):
+        rep["items"][p] = r
+        print(p, len(r), "в Одессе", sum(1 for x in r if "Одеса" in x["w"]), st)
 json.dump(rep, open("out/probe.json", "w", encoding="utf-8"), ensure_ascii=False)

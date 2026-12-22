@@ -73,3 +73,16 @@ def page(group_id, n, currency, customer, rows=30, path=None, leaf=False, in_sto
         "product_group_id": group_id, "page_number": n, "customer_id": customer, "sell_currency_id": currency,
         "rows_per_page": rows, "product_name": None, "node_path": path, "leaf": leaf,
         "show_mode": "ON_STOCK" if in_stock else None, "brands": [], "arrival_of_goods_id": None, "ready": True})
+
+
+def items(group_id, currency, customer, path, leaf, rows=200):
+    """Все товары группы в наличии (на любом складе): [строка каталога]."""
+    out, n = [], 1
+    while True:
+        r = page(group_id, n, currency, customer, rows=rows, path=path, leaf=leaf)
+        res = r.get("results") or []
+        out += res
+        if not res or n >= int(r.get("num_of_pages") or 1):
+            return out
+        n += 1
+        time.sleep(0.3)
