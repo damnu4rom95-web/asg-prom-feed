@@ -1,0 +1,38 @@
+name: Кандидаты Техномира для отбора
+
+# Фид и Пром не меняет. Внутри заработок с товара, поэтому публикуется только шифрованно (data/search_key.pub.pem).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Собрать список
+        env:
+          TEHNOMIR_TOKEN: ${{ secrets.TEHNOMIR_TOKEN }}
+        run: |
+          git fetch -q origin tm-cache && git show FETCH_HEAD:tm_cards.json > cards.json || true
+          python scripts/tm_candidates.py out cards.json
+      - name: Зашифровать и опубликовать в ветку reports-candidates
+        run: |
+          cd out
+          gzip -9 tm_candidates.csv
+          openssl rand -hex 32 > k.txt
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in tm_candidates.csv.gz -out tm_candidates.csv.gz.enc -pass file:k.txt
+          openssl pkeyutl -encrypt -pubin -inkey ../data/search_key.pub.pem -in k.txt -out k.enc
+          rm k.txt tm_candidates.csv.gz
+          git init -q -b reports-candidates
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tm_candidates.csv.gz.enc k.enc
+          git commit -q -m "Кандидаты Техномира $(TZ=Europe/Kiev date '+%F %H:%M')"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" reports-candidates

@@ -15,7 +15,10 @@
 в ветке tm-cache (без цен): каждый раз дозапрашиваются только новые и часть самых старых.
 Переменные (необязательные): TM_MAX (потолок товаров Техномира, по умолчанию 6500 — Андрей 15.12), PROM_LIMIT, PROM_OWN.
 Место на Проме считается по общему фиду all.yml (без товаров Техномира): там ровно то, что выгружается на Пром.
-Если товаров больше, чем места, оставляем самые дорогие (на них больше заработок).
+Если товаров больше, чем места (отбор 22.12.2026, Андрей): не берём data/prom_exclude.txt, сначала оставляем то, что
+уже выставлено, свободные места отдаём data/tm_priority.txt, потом остальным, начиная с дорогих.
+Место снятых товаров освобождается только после удаления их на Проме (data/prom_deleted_before.txt), иначе лимит
+пакета переполнится.
 
 python scripts/build_tm.py out/tm.yml [prev_tm.yml] [prev_cards.json] [all.yml]
 """
@@ -33,6 +36,7 @@ from xml.sax.saxutils import escape
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import combine_feeds  # noqa: E402
 import profit  # noqa: E402
 import texts  # noqa: E402
 import tm_api as t  # noqa: E402
@@ -241,10 +245,37 @@ def count_offers(path):
         return 0
 
 
-def rank(x):
-    """Кого оставить, если не влезает: сначала не-запчасти (лампы, щётки, химия — их мало и они ходовые),
-    потом самые дорогие."""
-    return (x[1]["group"] == "Оригинальные запчасти", -x[1]["price"])
+def load_priority():
+    try:
+        with open(os.path.join(DATA, "tm_priority.txt"), encoding="utf-8") as f:
+            ids = [l.strip() for l in f if l.strip() and not l.startswith("#")]
+    except FileNotFoundError:
+        ids = []
+    return {oid: n for n, oid in enumerate(ids)}
+
+
+def rank_key(live, priority):
+    """Кого оставить, если не влезает: не-запчасти (лампы, щётки, химия — их мало и они ходовые), потом уже
+    выставленные (чтобы товары не мелькали туда-сюда), потом список отбора по баллу, потом остальные от дорогих."""
+    def key(x):
+        oid, o = x
+        if o["group"] != "Оригинальные запчасти":
+            return (0, -o["price"])
+        if oid in live:
+            return (1, -o["price"])
+        if oid in priority:
+            return (2, priority[oid])
+        return (3, -o["price"])
+    return key
+
+
+def feed_ids(path, available=None):
+    """id товаров фида; available=True — только те, что в наличии."""
+    try:
+        return {o.get("id", "") for o in ET.parse(path).getroot().iter("offer")
+                if available is None or (o.get("available") == "true") == available}
+    except (OSError, ET.ParseError):
+        return set()
 
 
 def main():
@@ -299,6 +330,11 @@ def main():
 
     # Правило Андрея 14.12: заработок с продажи после комиссии Прома < 100 грн — не продаём
     low, profit_rep = profit.drop_low(offers)
+    # Отбор под лимит Прома: снятые товары не берём, combine_feeds.py переносит их в группу на удаление
+    exclude = combine_feeds.excluded()
+    stats["сняты отбором"] = sum(oid in exclude for oid in offers)
+    offers = {oid: o for oid, o in offers.items() if oid not in exclude}
+    rank = rank_key(feed_ids(PREV, True) if PREV else set(), load_priority())
 
     # Товаров у Техномира в разы больше, чем места на Проме: карточки и фото проверяем только у самых
     # дорогих (на них больше заработок) — с запасом вдвое на товары без фото.
@@ -360,15 +396,23 @@ def main():
 
     # Пропавшие с прошлого раза (продали, нет фото…) уже есть на Проме: «нет в наличии», а не удаление
     kept = {}
+    state = {}
+    for p in OTHERS:
+        state.update(combine_feeds.del_state(p))
     if PREV and os.path.exists(PREV):
         try:
             for off in ET.parse(PREV).getroot().iter("offer"):
                 oid = off.get("id", "")
+                if state.get(oid, now) <= combine_feeds.DELETED_BEFORE:
+                    continue  # Андрей уже удалил его на Проме: место свободно
                 if oid.startswith(PREFIX) and oid not in offers and len(oid) <= ID_MAX:
                     kept[oid] = off
         except ET.ParseError:
             print("Прошлый фид не читается")
-    room = max(min(TM_MAX, PROM_LIMIT - PROM_OWN - others) - len(kept), 0)
+    # Ушли из файла, но на Проме ещё не удалены: место пока занимают
+    in_files = set(kept) | set(offers) | set().union(*(feed_ids(p) for p in OTHERS))
+    waiting = sum(since > combine_feeds.DELETED_BEFORE and oid not in in_files for oid, since in state.items())
+    room = max(min(TM_MAX, PROM_LIMIT - PROM_OWN - others) - len(kept) - waiting, 0)
     cut_n = 0
     if len(offers) > room:
         cut_n = len(offers) - room
@@ -379,7 +423,7 @@ def main():
     for o in offers.values():
         by[o["group"]] = by.get(o["group"], 0) + 1
     rep = ["Итог: " + ", ".join(f"{k} {v}" for k, v in stats.items()),
-           f"В фиде {len(offers)} (+ {len(kept)} пропавших «нет в наличии»), другие поставщики {others}, место {room}, отрезано {cut_n}",
+           f"В фиде {len(offers)} (+ {len(kept)} пропавших «нет в наличии»), другие поставщики {others}, ждут удаления на Проме {waiting}, место {room}, отрезано {cut_n}",
            *profit_rep,
            "По группам: " + ", ".join(f"{k} {v}" for k, v in sorted(by.items(), key=lambda x: -x[1]))]
     print("\n".join(rep))

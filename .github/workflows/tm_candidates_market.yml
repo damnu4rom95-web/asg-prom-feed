@@ -1,0 +1,102 @@
+name: Кандидаты Техномира — цены Прома и фото
+
+# Фид и Пром не меняет. Публикует только публичное: наша цена, цены конкурентов, есть ли фото.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: market-check-all
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Кандидаты вне фида
+        env:
+          TEHNOMIR_TOKEN: ${{ secrets.TEHNOMIR_TOKEN }}
+        run: |
+          git fetch -q origin tm-cache && git show FETCH_HEAD:tm_cards.json > cards.json
+          git fetch -q origin feed-tm && git show FETCH_HEAD:tm.yml > tm.yml
+          python scripts/tm_candidates.py tmp cards.json
+          mkdir -p pub && python scripts/tm_candidates_yml.py tmp/tm_candidates.csv tm.yml pub/cand.yml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: list
+          path: pub/cand.yml
+
+  photo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Фото
+        env:
+          TEHNOMIR_TOKEN: ${{ secrets.TEHNOMIR_TOKEN }}
+        run: |
+          git fetch -q origin tm-cache && git show FETCH_HEAD:tm_cards.json > cards.json
+          python scripts/tm_candidates.py tmp cards.json
+          mkdir -p pub && python scripts/tm_candidates_photo.py tmp/tm_candidates.csv pub/photos.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photos
+          path: pub/photos.csv
+
+  check:
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: list
+      - run: python scripts/market_check.py cand.yml out 0 "${{ matrix.shard }}/12"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: part-${{ matrix.shard }}
+          path: out/asg_market.csv
+          if-no-files-found: ignore
+
+  publish:
+    needs: [check, photo]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Опубликовать в ветку market-candidates
+        run: |
+          mkdir out
+          first=1
+          for f in parts/part-*/asg_market.csv; do
+            if [ $first = 1 ]; then cat "$f" > out/market_candidates.csv; first=0
+            else tail -n +2 "$f" >> out/market_candidates.csv; fi
+          done
+          cp parts/photos/photos.csv out/ || true
+          cd out
+          git init -q -b market-candidates
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Кандидаты Техномира: цены Прома и фото $(TZ=Europe/Kiev date '+%F %H:%M')"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" market-candidates

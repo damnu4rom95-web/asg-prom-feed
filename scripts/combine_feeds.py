@@ -11,8 +11,9 @@ python scripts/combine_feeds.py out/all.yml prom.yml romax.yml [...] [--prev old
 «отсутствующие — без изменений» иначе оставил бы их в наличии.
 
 Правило Андрея (14.12.2026): товары, где заработок с продажи < 100 грн, не продаём. Сборщики поставщиков
-перечисляют их в комментарии «<!-- low-profit: … -->» в конце своего фида. Здесь такие товары (и те, что
-уже были в группе на удаление и не вернулись в продажу) переносятся в группу «На видалення (заробіток менше 100 грн)»
+перечисляют их в комментарии «<!-- low-profit: … -->» в конце своего фида. Здесь такие товары, товары из
+data/prom_exclude.txt (отбор под лимит Прома, 22.12.2026) и те, что уже были в группе на удаление и не вернулись
+в продажу, переносятся в группу «На видалення»
 без наличия, чтобы Андрей удалил их на Проме разом. Через DEL_HOLD_H часов (по умолчанию 26: хватает на ночной
 импорт Прома, который меняет группы) они пропадают из файла, чтобы удалённые на Проме не создавались заново.
 Когда товары попали в группу, хранится в комментарии «<!-- del-since: id=время … -->» общего фида.
@@ -27,7 +28,7 @@ KIEV = timezone(timedelta(hours=2))
 # чтобы на Проме не заказали то, чего уже нет (штрафы за отмены). Сборка идёт каждые 4 ч.
 MAX_AGE_H = float(os.environ.get("MAX_FEED_AGE_H") or 9)
 DEL_CAT = "990000000"
-DEL_NAME = "На видалення (заробіток менше 100 грн)"
+DEL_NAME = "На видалення"
 DEL_HOLD_H = float(os.environ.get("DEL_HOLD_H") or 26)
 DEL_FORGET_D = 60  # через столько дней id забываем
 
@@ -47,6 +48,16 @@ def _deleted_before():
 
 
 DELETED_BEFORE = _deleted_before()
+
+
+def excluded():
+    """data/prom_exclude.txt: товары, которые решили не выставлять (отбор под лимит Прома, дубли поставщиков)."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "prom_exclude.txt")
+    try:
+        with open(p, encoding="utf-8") as f:
+            return {ln.strip() for ln in f if ln.strip() and not ln.startswith("#")}
+    except OSError:
+        return set()
 
 
 def low_ids(path):
@@ -174,6 +185,7 @@ def main():
     out, feeds = args[0], args[1:]
     cats, offs, total = [], [], 0
     low = set().union(*(low_ids(p) for p in feeds)) if feeds else set()
+    low |= excluded()
     state = del_state(prev)
     for p in feeds:
         try:
@@ -204,7 +216,7 @@ def main():
         cats = [re.sub(rf'<category id="{DEL_CAT}"[^>]*>[^<]*</category>\n?', "", c) for c in cats]
     elif f'<category id="{DEL_CAT}"' not in "\n".join(cats):
         cats.append(f'<category id="{DEL_CAT}">{DEL_NAME}</category>')
-    print(f"Правило 100 грн: в группе «{DEL_NAME}» {moved}, убрано из файла (старше {DEL_HOLD_H:g} ч) {dropped}")
+    print(f"На удаление: в группе «{DEL_NAME}» {moved}, убрано из файла (старше {DEL_HOLD_H:g} ч) {dropped}")
     date = datetime.now(KIEV).strftime("%Y-%m-%d %H:%M")
     with open(out, "w", encoding="utf-8") as f:
         f.write('<?xml version="1.0" encoding="UTF-8"?>\n')
