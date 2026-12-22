@@ -1,0 +1,33 @@
+name: Разведка каталога Vesna Auto
+on:
+  push:
+    branches: [claude/project-thread-01ffva]
+    paths: [scripts/vesna_probe.py, scripts/vesna_site.py, .github/workflows/vesna_probe.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: vesna-probe
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.12'}
+      - env:
+          VESNA_LOGIN: ${{ secrets.VESNA_LOGIN }}
+          VESNA_PASSWORD: ${{ secrets.VESNA_PASSWORD }}
+          VESNA_CUSTOMER_ID: ${{ secrets.VESNA_CUSTOMER_ID }}
+        run: python scripts/vesna_probe.py
+      # Закупочные цены и данные клиента: публикуем только зашифрованно
+      - run: |
+          cd out && gzip -9 probe.json && openssl rand -hex 32 > k.txt
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in probe.json.gz -out probe.enc -pass file:k.txt
+          openssl pkeyutl -encrypt -pubin -inkey ../data/search_key.pub.pem -in k.txt -out k.enc
+          rm k.txt probe.json.gz
+          git init -q -b reports-vesna
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add probe.enc k.enc && git commit -q -m "Vesna ${{ github.run_id }}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" reports-vesna
