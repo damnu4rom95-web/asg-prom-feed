@@ -1,6 +1,9 @@
 """Разведка Автоновы (autonovad.ua) с GitHub-раннера: пускает ли сайт без браузера.
 Печатает только статусы, размеры и количества (без закупочных цен: лог публичный)."""
-import json, os, sys, time, urllib.request, urllib.error
+import http.cookiejar, json, os, sys, time, urllib.request, urllib.error
+
+JAR = http.cookiejar.CookieJar()
+OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(JAR))
 
 CAT = 'https://catalogue-api.autonovad.ua'
 AUTH = 'https://ucb-ext.prod.cp.autonovad.ua'
@@ -16,12 +19,11 @@ def req(url, data=None, token=None):
         body = json.dumps(data).encode()
         h['Content-Type'] = 'application/json'
     if token:
-        h['Cookie'] = f'token={token}; jwt={token}'
         h['Authorization'] = f'Bearer {token}'
     r = urllib.request.Request(url, data=body, headers=h, method='POST' if body else 'GET')
     t0 = time.time()
     try:
-        with urllib.request.urlopen(r, timeout=60) as resp:
+        with OPENER.open(r, timeout=60) as resp:
             raw = resp.read()
             return resp.status, raw, time.time() - t0
     except urllib.error.HTTPError as e:
@@ -80,6 +82,10 @@ def main():
         print('  ответ не JSON:', raw[:200])
     if not token:
         return
+    print('  cookies после входа:', sorted({c.name + '@' + c.domain for c in JAR}))
+    if not any(c.name == 'token' for c in JAR):
+        JAR.set_cookie(http.cookiejar.Cookie(0, 'token', token, None, False, '.autonovad.ua', True, True, '/', True,
+                                             True, None, False, None, None, {}))
     st, raw, dt = req(AUTH + '/api/profile', token=token); show('профиль', st, b'' if st == 200 else raw, dt)
     st, raw, dt = req(CAT + '/api/products/03N115562B_1/offers', token=token); show('предложения (вход)', st, raw, dt)
     if st == 200:
