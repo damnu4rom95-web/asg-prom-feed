@@ -6,6 +6,10 @@ on:
       q:
         description: 'Номер(а) запчасти через запятую'
         required: true
+      skip:
+        description: 'Кого не опрашивать, через запятую (например Техномир)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -26,6 +30,7 @@ jobs:
       - name: Поиск
         env:
           Q: ${{ github.event.inputs.q }}
+          SKIP: ${{ github.event.inputs.skip }}
           ASG_LOGIN: ${{ secrets.ASG_LOGIN }}
           ASG_PASSWORD: ${{ secrets.ASG_PASSWORD }}
           ASG_SALT: ${{ secrets.ASG_SALT }}

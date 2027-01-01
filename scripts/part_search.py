@@ -335,6 +335,9 @@ def s_vesna(q):
 SUPPLIERS = [("ASG", s_asg), ("UTR", s_utr), ("Техномир", s_tm), ("BM Parts", s_bm), ("Автотехнікс", s_at),
              ("Ромакс", s_romax), ("Vesna Auto", s_vesna)]
 
+# Поставщики, которых не опрашивать (например, сайт лежит и каждый запрос ждёт таймаута)
+SKIP = {x.strip() for x in os.environ.get("SKIP", "").split(",") if x.strip()}
+
 
 def in_stock(o):
     q = str(o["qty"]).strip()
@@ -354,6 +357,9 @@ def main():
     for q in queries:
         offers, status = [], {}
         for name, fn in SUPPLIERS:
+            if name in SKIP:
+                status[name] = "пропущен"
+                continue
             t0 = time.time()
             try:
                 got = fn(q)
